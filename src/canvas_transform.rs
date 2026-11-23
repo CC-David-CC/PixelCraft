@@ -282,7 +282,7 @@ impl PixelCraft {
             let stop = cancelled.clone();
             let (sender, receiver) = mpsc::channel();
             let ctx = ctx.clone();
-            std::thread::spawn(move || {
+            crate::run_editor_job(move || {
                 let result = (|| {
                     let shared = if from_timeline {
                         shared_cel_links(&doc, &targets)
@@ -760,3 +760,6 @@ impl PixelCraft {
             .data_mut(|data| data.insert_temp(egui::Id::new(label), hit));
     }
 }
+
+// Playground's browser build: names the shared `std` (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use pixelcraft::playground::std;

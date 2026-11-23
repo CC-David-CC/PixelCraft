@@ -1004,7 +1004,7 @@ impl PixelCraft {
             cancelled,
             receiver,
         });
-        std::thread::spawn(move || {
+        crate::run_editor_job(move || {
             let result = selected_tile_cells(&doc, &site, || flag.load(Ordering::Relaxed))
                 .and_then(|region| {
                     build_tile_clipboard(
@@ -1147,7 +1147,7 @@ impl PixelCraft {
             cancelled,
             receiver,
         });
-        std::thread::spawn(move || {
+        crate::run_editor_job(move || {
             let result = build_tile_paste(&doc, &site, &clip, || flag.load(Ordering::Relaxed));
             let _ = tx.send(result);
         });

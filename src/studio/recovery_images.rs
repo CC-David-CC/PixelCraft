@@ -131,7 +131,7 @@ pub(super) fn salvage(source: &Document, layout: Layout) -> Result<Document, Str
 /// Try intact tab records first. For damaged records, decode only the artwork
 /// and label it for image salvage. Buffer one JSON tab at a time without
 /// expanding its per-pixel arrays into a generic JSON tree.
-pub(super) fn read_partial_workspace(file: std::fs::File) -> Result<Workspace, String> {
+pub(super) fn read_partial_workspace(file: impl std::io::Read) -> Result<Workspace, String> {
     #[derive(Deserialize)]
     struct PartialWorkspace {
         version: u32,

@@ -1239,6 +1239,7 @@ pub fn load_ora(path: &Path) -> Result<Document, String> {
     Ok(d)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_webp(path: &Path) -> Result<Document, String> {
     // libwebp's animation decoder returns complete composited canvases, including disposal.
     #[repr(C)]
@@ -1695,4 +1696,11 @@ pub(crate) fn load_tiled_with_path_check(
     }
     d.validate()?;
     Ok(d)
+}
+
+// Playground's browser build: the clock and files, and no WebP import: it loads libwebpdemux (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use crate::playground::{image, std};
+#[cfg(target_arch = "wasm32")]
+pub fn load_webp(_path: &Path) -> Result<Document, String> {
+    Err("WebP import is off in the browser build".into())
 }

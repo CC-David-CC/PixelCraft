@@ -1,4 +1,6 @@
 use crate::{automation::mcp_io, model::*};
+#[cfg(target_arch = "wasm32")]
+use crate::playground::std;
 use flate2::read::ZlibDecoder;
 use std::{
     fs::File,

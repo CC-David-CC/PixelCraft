@@ -16,3 +16,7 @@ pub mod atlas;
 pub mod automation;
 mod automation_paint;
 pub mod productivity;
+
+// Playground's browser build: std's clock and files (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")]
+pub mod playground;

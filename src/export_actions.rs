@@ -410,7 +410,7 @@ impl PixelCraft {
             cancelled,
             receiver,
         });
-        std::thread::spawn(move || {
+        crate::run_editor_job(move || {
             let mut recipe = recipe;
             let approved: std::collections::HashSet<_> =
                 approved.iter().map(|path| output_key(path)).collect();
@@ -493,7 +493,7 @@ impl PixelCraft {
             receiver,
         });
         let previous = plan.output().to_owned();
-        std::thread::spawn(move || {
+        crate::run_editor_job(move || {
             let _ =
                 tx.send(plan.write(true, |temporary| recipe.encode(temporary, &doc, &previous)));
         });
@@ -994,3 +994,6 @@ mod review_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+// Playground's browser build: names the shared `std` (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use pixelcraft::playground::std;

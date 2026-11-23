@@ -509,7 +509,7 @@ impl PixelCraft {
         });
         dialog.error = None;
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        crate::run_editor_job(move || {
             let is_cancelled = || cancelled.load(Ordering::Relaxed);
             let result = match action {
                 PaletteAction::Generate => {
@@ -1655,3 +1655,6 @@ mod tests {
         }
     }
 }
+
+// Playground's browser build: names the shared `std` (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use pixelcraft::playground::std;

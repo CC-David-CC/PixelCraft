@@ -1612,7 +1612,7 @@ fn load_ase_path(
     let path = if crate::automation::mcp_access::restricted() {
         path.to_path_buf()
     } else {
-        path.canonicalize()
+        (if cfg!(target_arch = "wasm32") { Ok(path.to_path_buf()) } else { path.canonicalize() })
             .map_err(|e| format!("{}: {e}", path.display()))?
     };
     if stack.len() >= 16 || stack.contains(&path) {
@@ -1956,6 +1956,17 @@ pub fn export_mp4(path: &Path, d: &Document, scale: usize) -> Result<(), String>
     export_mp4_progress(path, d, scale, |_, _| Ok(()))
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn export_mp4_progress(
+    _path: &Path,
+    _d: &Document,
+    _scale: usize,
+    _progress: impl FnMut(usize, usize) -> Result<(), String>,
+) -> Result<(), String> {
+    Err("MP4 export requires the desktop build with FFmpeg.".into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn export_mp4_progress(
     path: &Path,
     d: &Document,
@@ -2356,3 +2367,6 @@ mod project_budget_tests {
         );
     }
 }
+
+// Playground's browser build: the files (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use crate::playground::{image, std};

@@ -1,4 +1,6 @@
 //! File I/O shared by codecs and MCP. The unrestricted editor and CLI use std.
+#[cfg(target_arch = "wasm32")]
+use crate::playground::std;
 use std::{
     fs::{self, File, Metadata},
     io::{self, BufReader, Read, Write},
@@ -335,8 +337,14 @@ pub(crate) fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
             Err(io::Error::last_os_error())
         }
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    fs::hard_link(source, destination)
+    #[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
+    {
+        fs::hard_link(source, destination)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        copy(source, destination)
+    }
 }
 
 #[cfg(test)]

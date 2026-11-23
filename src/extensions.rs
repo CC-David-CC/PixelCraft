@@ -581,3 +581,6 @@ pub(crate) fn visit_zip(
     }
     Ok(())
 }
+
+// Playground's browser build: the clock and files (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use crate::playground::std;

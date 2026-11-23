@@ -53,6 +53,18 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+type EditorJob<T> = std::thread::JoinHandle<T>;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_editor_job<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> EditorJob<T> {
+    std::thread::spawn(job)
+}
+
+#[cfg(target_arch = "wasm32")]
+use web::{EditorJob, run_editor_job};
+
 // A stepped P and a detached gold pixel form PixelCraft's emblem.
 const BRAND_MARK: [&str; 7] = [
     "......g", ".tttt..", ".t..tt.", ".tttt..", ".t.....", ".t.....", ".......",
@@ -599,7 +611,7 @@ impl FramePrefetch {
         let worker_doc = snapshot.clone();
         let wake = ctx.clone();
         let (send, result) = std::sync::mpsc::sync_channel(1);
-        std::thread::spawn(move || {
+        run_editor_job(move || {
             let image = PixelCraft::compose_frame_image(&worker_doc, frame, &display);
             if send.send(image).is_ok() {
                 wake.request_repaint();
@@ -853,7 +865,7 @@ impl PixelCraft {
         app.check_updates(&cc.egui_ctx);
         app.refresh_extensions();
         cc.egui_ctx.set_zoom_factor(app.power.interface_scale());
-        app.studio.recovery_enabled = true;
+        app.studio.recovery_enabled = cfg!(not(target_arch = "wasm32"));
         app.restore_workspace();
         #[cfg(target_os = "macos")]
         if app.shot.is_some() && std::env::var_os("PIXELCRAFT_NATIVE_SETTINGS_CHECK").is_some() {
@@ -2818,6 +2830,11 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
         }
     }
     fn save(&mut self, as_new: bool) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if web::workspace::request(if as_new { "save-as" } else { "save" }) {
+            return false;
+        }
+
         if self.save_job.is_some() {
             self.status = "A save is already running".into();
             return false;
@@ -2903,7 +2920,7 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
             "Saving {}",
             path.file_name().unwrap_or_default().to_string_lossy()
         );
-        std::thread::spawn(move || {
+        run_editor_job(move || {
             let result = if confirmed || !overwrite {
                 formats::save_with_overwrite(&path, &saving, overwrite)
             } else {
@@ -4114,7 +4131,7 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
                 let snapshot = self.doc.clone();
                 let (tx, rx) = std::sync::mpsc::channel();
                 self.used_colors_job = Some(rx);
-                std::thread::spawn(move || {
+                run_editor_job(move || {
                     let colors = Self::compute_sprite_colors(&snapshot);
                     let _ = tx.send((snapshot, colors));
                 });
@@ -7777,6 +7794,7 @@ fn standalone_check(root: PathBuf) -> Result<(), String> {
     );
     Ok(())
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     let headless_args: Vec<String> = std::env::args().skip(1).collect();
     if headless_args
@@ -12024,4 +12042,14 @@ mod native_paste_expansion {
                 .any(|e| matches!(e, egui::Event::Paste(_)))
         );
     }
+}
+
+// Playground's browser build: the page (web.rs), whose `main` starts the app on the canvas, and the clock and files that
+// studio.rs, which takes `use super::*`, shares (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] mod web;
+#[cfg(target_arch = "wasm32")] use pixelcraft::playground::std;
+#[cfg(target_arch = "wasm32")] use web::rfd;
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    web::main();
 }

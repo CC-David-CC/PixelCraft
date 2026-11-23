@@ -11,6 +11,30 @@ pub(crate) mod settings;
 pub(super) mod workflow;
 use brush_library::BrushLibrary;
 
+fn decode_editor_input(
+    path: &Path,
+    into_layer: bool,
+    import_policy: pixelcraft::color::ImportProfile,
+) -> Result<Document, String> {
+    use pixelcraft::color::{ImportProfile, apply_import_profile};
+    if into_layer {
+        let policy = if import_policy == ImportProfile::AssignSrgb {
+            import_policy
+        } else {
+            ImportProfile::Preserve
+        };
+        return apply_import_profile(read_raster_layer(path)?, policy);
+    }
+    let document = formats::load(path)?;
+    if path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        ["pixel", "ase", "aseprite"].iter().any(|native| native.eq_ignore_ascii_case(ext))
+    }) {
+        Ok(document)
+    } else {
+        apply_import_profile(document, import_policy)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum ImageBrushAlignment {
     #[default]
@@ -907,37 +931,19 @@ impl PixelCraft {
         );
         let into_layer = matches!(target, OpenTarget::RasterLayer { .. });
         let import_policy = self.power.preferences.import_profile;
-        let native = p
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| {
-                ["pixel", "ase", "aseprite"]
-                    .iter()
-                    .any(|native| native.eq_ignore_ascii_case(ext))
-            });
         self.open_job = Some(FileOpenJob {
             target,
             receiver: rx,
         });
-        std::thread::spawn(move || {
-            let result = if into_layer {
-                read_raster_layer(&p).and_then(|source| {
-                    let policy = if import_policy == pixelcraft::color::ImportProfile::AssignSrgb {
-                        import_policy
-                    } else {
-                        pixelcraft::color::ImportProfile::Preserve
-                    };
-                    pixelcraft::color::apply_import_profile(source, policy)
-                })
-            } else if native {
-                formats::load(&p)
-            } else {
-                formats::load(&p).and_then(|source| {
-                    pixelcraft::color::apply_import_profile(source, import_policy)
-                })
-            };
+        run_editor_job(move || {
+            let result = decode_editor_input(&p, into_layer, import_policy);
             let _ = tx.send((p, result));
         });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn decode_editor_input(&self, path: &Path, into_layer: bool) -> Result<Document, String> {
+        decode_editor_input(path, into_layer, self.power.preferences.import_profile)
     }
 
     pub(super) fn poll_open_document(&mut self) {
@@ -1639,7 +1645,7 @@ impl PixelCraft {
         let (tx, rx) = std::sync::mpsc::channel();
         self.power.reference_check = Some(rx);
         self.power.reference_check_due = now + Duration::from_secs(2);
-        std::thread::spawn(move || {
+        crate::run_editor_job(move || {
             let files = sources
                 .into_iter()
                 .filter(|path| linked_reference_exists(&root, path))
@@ -2813,7 +2819,7 @@ impl PixelCraft {
                 }
                 self.power.bridge_work = Some(rx);
                 let wake = ctx.clone();
-                std::thread::spawn(move || {
+                crate::run_editor_job(move || {
                     let prepared = Self::prepare_live_request(snapshot, revision, frame, request);
                     let _ = tx.send(prepared);
                     wake.request_repaint();

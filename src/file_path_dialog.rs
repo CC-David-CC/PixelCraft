@@ -25,6 +25,10 @@ pub(super) struct FilePathDialog {
 }
 
 impl FilePathPurpose {
+    fn browser_download(&self) -> bool {
+        cfg!(target_arch = "wasm32") && matches!(self, Self::Export { .. })
+    }
+
     fn title(&self) -> &'static str {
         match self {
             Self::Open => "Open file",
@@ -172,6 +176,14 @@ impl FilePathDialog {
             .strip_prefix('"')
             .and_then(|value| value.strip_suffix('"'))
             .unwrap_or(text);
+        if self.purpose.browser_download() {
+            if self.purpose.is_folder() {
+                return Ok(self.directory.clone());
+            }
+            if text.contains(['/', '\\']) || Path::new(text).file_name().and_then(|name| name.to_str()) != Some(text) {
+                return Err("Enter one export file name.".into());
+            }
+        }
         if text.is_empty() || text.contains('\0') {
             return Err("Enter a file or folder path.".into());
         }
@@ -181,6 +193,15 @@ impl FilePathDialog {
 
 impl PixelCraft {
     pub(super) fn begin_file_path(&mut self, purpose: FilePathPurpose, input: String) {
+        #[cfg(target_arch = "wasm32")]
+        if match &purpose {
+            FilePathPurpose::Open => web::workspace::request("open"),
+            FilePathPurpose::ImportLayer => web::workspace::request("import"),
+            _ => false,
+        } {
+            return;
+        }
+
         let directory = self
             .path
             .as_deref()
@@ -189,6 +210,8 @@ impl PixelCraft {
             .map(Path::to_path_buf)
             .or_else(|| extensions::projects_directory().ok())
             .unwrap_or_else(|| PathBuf::from("."));
+        #[cfg(target_arch = "wasm32")]
+        let directory = if purpose.browser_download() { PathBuf::from(web::DOWNLOADS) } else { directory };
         let scale = purpose.supports_scale().then_some(self.studio.sheet.scale);
         let target = (!matches!(purpose, FilePathPurpose::Open)).then(|| {
             let frame = matches!(purpose, FilePathPurpose::ImportLayer)
@@ -266,7 +289,9 @@ impl PixelCraft {
                 .id_salt(("file-path-options",title))
                 .max_height((ctx.content_rect().height()-150.).max(48.))
                 .show(ui,|ui| {
-            ui.label(if dialog.purpose.is_folder() {
+            ui.label(if dialog.purpose.browser_download() {
+                "Download name"
+            } else if dialog.purpose.is_folder() {
                 "Folder path"
             } else {
                 "File path"
@@ -290,7 +315,9 @@ impl PixelCraft {
                     entry.state.store(ui.ctx(), entry.response.id);
                 }
             }
-            ui.small(format!("Relative paths use {}", dialog.directory.display()));
+            if !dialog.purpose.browser_download() {
+                ui.small(format!("Relative paths use {}", dialog.directory.display()));
+            }
             if let Some(error) = &dialog.error {
                 ui.label(error);
             }
@@ -310,10 +337,13 @@ impl PixelCraft {
             ui.push_id(("file-path-footer", title), |ui| {
                 ui.horizontal(|ui| {
                     let action = ui.pc_button(dialog.purpose.action());
-                    let browse = ui.pc_button("Browse…");
+                    let browse = (!dialog.purpose.browser_download()).then(|| ui.pc_button("Browse…"));
                     let cancel = ui.pc_button("Cancel");
                     ctx.data_mut(|data| {
-                        data.insert_temp(footer_key, vec![action.id, browse.id, cancel.id])
+                        let mut controls = vec![action.id];
+                        controls.extend(browse.as_ref().map(|button| button.id));
+                        controls.push(cancel.id);
+                        data.insert_temp(footer_key, controls)
                     });
                     if action.clicked() || enter {
                         match dialog.typed() {
@@ -327,7 +357,7 @@ impl PixelCraft {
                             Err(error) => dialog.error = Some(error),
                         }
                     }
-                    if browse.clicked()
+                    if browse.is_some_and(|button| button.clicked())
                         && let Some(path) = dialog.browse()
                     {
                         match dialog.validate(path.clone()) {

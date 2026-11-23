@@ -3062,3 +3062,6 @@ mod deadline_regressions {
         assert!(!stop.load(Ordering::Relaxed));
     }
 }
+
+// Playground's browser build: the clock (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use crate::playground::std;

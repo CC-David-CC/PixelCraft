@@ -61,10 +61,10 @@ pub(super) struct Studio {
     recovery_root: PathBuf,
     last_save: Instant,
     last_session: Option<Workspace>,
-    recovery_job: Option<std::thread::JoinHandle<RecoveryWrite>>,
-    restore_job: Option<std::thread::JoinHandle<Result<Option<Workspace>, String>>>,
+    recovery_job: Option<EditorJob<RecoveryWrite>>,
+    restore_job: Option<EditorJob<Result<Option<Workspace>, String>>>,
     restore_candidate: Option<Workspace>,
-    salvage_job: Option<std::thread::JoinHandle<Result<Document, String>>>,
+    salvage_job: Option<EditorJob<Result<Document, String>>>,
     recovery_decided: bool,
     reset_recovery_history: bool,
     restore_started: Instant,
@@ -97,7 +97,7 @@ struct SpriteJob {
     source: Document,
     title: &'static str,
     canvas_resize: Option<CanvasResize>,
-    worker: std::thread::JoinHandle<Result<SpriteJobOutput, String>>,
+    worker: EditorJob<Result<SpriteJobOutput, String>>,
 }
 
 struct SpriteJobOutput {
@@ -157,7 +157,7 @@ struct RotationPreview {
 
 struct RotationPreviewJob {
     request: Arc<RotationPreviewRequest>,
-    worker: std::thread::JoinHandle<Option<egui::ColorImage>>,
+    worker: EditorJob<Option<egui::ColorImage>>,
 }
 
 struct RotationPreviewRequest {
@@ -446,7 +446,7 @@ impl PixelCraft {
             self.record_recovery(save());
         } else {
             let ctx = ctx.clone();
-            self.studio.recovery_job = Some(std::thread::spawn(move || {
+            self.studio.recovery_job = Some(crate::run_editor_job(move || {
                 let write = save();
                 ctx.request_repaint();
                 write
@@ -476,7 +476,7 @@ impl PixelCraft {
         }
         let root = self.studio.recovery_root.clone();
         self.studio.restore_started = Instant::now();
-        self.studio.restore_job = Some(std::thread::spawn(move || read_recovery(&root)));
+        self.studio.restore_job = Some(crate::run_editor_job(move || read_recovery(&root)));
     }
 
     fn poll_workspace_restore(&mut self, ctx: &egui::Context) {
@@ -508,7 +508,7 @@ impl PixelCraft {
             return;
         };
         let doc = tab.doc.clone();
-        self.studio.salvage_job = Some(std::thread::spawn(move || {
+        self.studio.salvage_job = Some(crate::run_editor_job(move || {
             recovery_images::salvage(&doc, layout)
         }));
         self.status = "Recovering raw images…".into();
@@ -891,6 +891,9 @@ impl PixelCraft {
         }
     }
     pub(super) fn studio_action(&mut self, s: &str) -> bool {
+        // Playground's browser build: the page asks its dialogs after the frame (patches/aseprite.yaml).
+        #[cfg(target_arch = "wasm32")]
+        crate::web::action(s);
         match s {
             "studio" => self.studio.open = true,
             "sheet" => {
@@ -1307,7 +1310,7 @@ impl PixelCraft {
         });
         if background {
             let snapshot = Arc::clone(&request);
-            let worker = std::thread::spawn(move || snapshot.render(true));
+            let worker = crate::run_editor_job(move || snapshot.render(true));
             self.studio.rotation_preview_job = Some(RotationPreviewJob { request, worker });
             ctx.request_repaint_after(Duration::from_millis(25));
             return None;
@@ -1479,7 +1482,7 @@ impl PixelCraft {
         self.cancel_gesture();
         let source = self.doc.clone();
         let snapshot = source.clone();
-        let worker = std::thread::spawn(move || operation(&snapshot));
+        let worker = crate::run_editor_job(move || operation(&snapshot));
         self.studio.sprite_job = Some(SpriteJob {
             source,
             title,
@@ -3441,3 +3444,6 @@ mod tests {
         output.textures_delta.clear();
     }
 }
+
+// Playground's browser build: the clock and files (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use pixelcraft::playground::std;

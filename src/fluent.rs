@@ -1370,3 +1370,6 @@ mod workflow_option_tests {
         assert_eq!(playback_seconds(100, 200), 0.05);
     }
 }
+
+// Playground's browser build: this module takes `use super::*`, so it names the shared `std` itself (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use pixelcraft::playground::std;

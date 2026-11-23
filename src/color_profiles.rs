@@ -171,3 +171,6 @@ impl PixelCraft {
         }
     }
 }
+
+// Playground's browser build: names the shared `std` (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use pixelcraft::playground::std;

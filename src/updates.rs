@@ -56,6 +56,7 @@ impl Release {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn check(
     repository: &str,
     ctx: eframe::egui::Context,
@@ -265,6 +266,7 @@ fn cache_download(directory: &Path, name: &str, bytes: &[u8]) -> io::Result<std:
     Ok(path)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn download(
     release: Release,
     repository: String,
@@ -613,4 +615,18 @@ mod windows_installation_regressions {
         assert!(install(&download, None).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+// Playground's browser build: the files, and no update check or download (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")]
+pub fn check(_repository: &str, _ctx: eframe::egui::Context) -> mpsc::Receiver<Result<Release, String>> {
+    let (tx, rx) = mpsc::channel();
+    let _ = tx.send(Err("Update checks are off in the browser build.".into()));
+    rx
+}
+#[cfg(target_arch = "wasm32")]
+pub fn download(_release: Release, _repository: String, _directory: std::path::PathBuf, _ctx: eframe::egui::Context) -> mpsc::Receiver<Result<VerifiedDownload, String>> {
+    let (tx, rx) = mpsc::channel();
+    let _ = tx.send(Err("Updates are off in the browser build.".into()));
+    rx
 }

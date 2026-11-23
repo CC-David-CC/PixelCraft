@@ -21,7 +21,11 @@ use windows_tilemap as native_tilemap;
 use super::Clipboard;
 use pixelcraft::model::{MAX_DIMENSION, MAX_PIXELS, Pixel};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -666,5 +670,28 @@ mod worker_regressions {
         let mut clipboard = NativeClipboard::default();
         clipboard.set(2, 1, &pixels).unwrap();
         assert_eq!(clipboard.get().unwrap(), (2, 1, pixels));
+    }
+}
+
+// Playground's browser build: no system clipboard (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")]
+mod arboard {
+    const OFF: &str = "The system clipboard is off in the browser build";
+    pub struct Clipboard;
+    pub struct ImageData<'a> {
+        pub width: usize,
+        pub height: usize,
+        pub bytes: std::borrow::Cow<'a, [u8]>,
+    }
+    impl Clipboard {
+        pub fn new() -> Result<Self, String> {
+            Err(OFF.into())
+        }
+        pub fn set_image(&mut self, _image: ImageData) -> Result<(), String> {
+            Err(OFF.into())
+        }
+        pub fn get_image(&mut self) -> Result<ImageData<'static>, String> {
+            Err(OFF.into())
+        }
     }
 }

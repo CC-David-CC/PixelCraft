@@ -186,7 +186,7 @@ impl PixelCraft {
             receiver: rx,
             cancelled: Arc::clone(&cancelled),
         });
-        std::thread::spawn(move || {
+        crate::run_editor_job(move || {
             let result = apply_filter_until(
                 &source,
                 &targets,
@@ -531,3 +531,6 @@ mod tests {
         assert_eq!(app.doc, before);
     }
 }
+
+// Playground's browser build: names the shared `std` (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use pixelcraft::playground::std;

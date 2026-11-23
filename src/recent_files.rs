@@ -1,30 +1,37 @@
 //! Bounded background file availability checks. Never probe a filesystem on a UI frame.
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
+#[cfg(target_arch = "wasm32")]
+use std::path::Path;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Availability {
     Checking,
     Available,
     Missing,
 }
+#[cfg(not(target_arch = "wasm32"))]
 struct Entry {
     available: Option<bool>,
     checked: Instant,
     pending: bool,
 }
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct RecentFiles {
     state: Arc<Mutex<HashMap<PathBuf, Entry>>>,
     jobs: mpsc::SyncSender<PathBuf>,
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for RecentFiles {
     fn default() -> Self {
         Self::with_probe(Arc::new(|path| path.is_file()))
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl RecentFiles {
     fn with_probe(probe: Arc<dyn Fn(&Path) -> bool + Send + Sync>) -> Self {
         let state = Arc::new(Mutex::new(HashMap::<PathBuf, Entry>::new()));
@@ -76,7 +83,26 @@ impl RecentFiles {
             .any(|entry| entry.pending)
     }
 }
-#[cfg(test)]
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(super) struct RecentFiles;
+
+#[cfg(target_arch = "wasm32")]
+impl RecentFiles {
+    pub(super) fn availability(&self, path: &Path) -> Availability {
+        if pixelcraft::playground::std::fs::is_file(path) {
+            Availability::Available
+        } else {
+            Availability::Missing
+        }
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     #[test]

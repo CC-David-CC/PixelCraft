@@ -14,6 +14,24 @@ pub struct EditorOutputPlan {
     access: Option<Arc<mcp_access::Project>>,
 }
 type OutputAccess = (PathBuf, Option<PathBuf>, Option<Arc<mcp_access::Project>>);
+#[cfg(target_arch = "wasm32")]
+fn output_access(path: &Path, _directory: bool) -> Result<OutputAccess, String> {
+    use std::path::Component;
+    // Browser exports use a private virtual tree without links to the host filesystem.
+    if path.components().any(|part| part == Component::ParentDir) {
+        return Err(format!("The browser output path cannot contain parent directories: {}", path.display()));
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("/"));
+    if !mcp_io::metadata(parent).is_ok_and(|entry| entry.is_dir()) {
+        return Err(format!("The browser output folder is unavailable: {}", parent.display()));
+    }
+    Ok((path.to_owned(), None, None))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn output_access(path: &Path, directory: bool) -> Result<OutputAccess, String> {
     let (parent, output) = if directory && path.file_name().is_none() {
         let output = path.canonicalize().map_err(|e| e.to_string())?;

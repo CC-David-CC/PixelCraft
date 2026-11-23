@@ -26,7 +26,11 @@ pub(super) enum Surface {
 
 impl Surface {
     pub(super) fn from_frame(frame: &eframe::Frame) -> Self {
-        match frame.window_handle().map(|handle| handle.as_raw()) {
+        #[cfg(target_arch = "wasm32")]
+        let handle: Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> = Err(raw_window_handle::HandleError::Unavailable);
+        #[cfg(not(target_arch = "wasm32"))]
+        let handle = frame.window_handle();
+        match handle.map(|handle| handle.as_raw()) {
             #[cfg(windows)]
             Ok(RawWindowHandle::Win32(handle)) => Self::Windows(handle.hwnd.get()),
             #[cfg(target_os = "linux")]
@@ -137,7 +141,7 @@ impl PixelCraft {
         });
         self.display_profile.retry_at = Some(now + Duration::from_secs(3));
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        run_editor_job(move || {
             let result = match wanted {
                 DisplayChoice::Monitor => platform::monitor_profile(surface),
                 DisplayChoice::Custom(path) => pixelcraft::color::read_icc_profile(&path),
@@ -189,3 +193,6 @@ impl PixelCraft {
         }
     }
 }
+
+// Playground's browser build: names the shared `std` (patches/aseprite.yaml).
+#[cfg(target_arch = "wasm32")] use pixelcraft::playground::std;
