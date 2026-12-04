@@ -34,6 +34,9 @@ impl Page {
             Self::Updates => "updates",
         }
     }
+    fn navigation_label(self, webos: bool) -> &'static str {
+        if webos && self == Self::Updates { "About" } else { self.label() }
+    }
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
@@ -73,6 +76,9 @@ impl SettingsEntry {
         } else {
             format!("Settings / {} / {}", self.page.label(), self.label)
         }
+    }
+    pub(crate) fn visible_in(&self, webos: bool) -> bool {
+        !webos || !matches!(self.id, "settings-background-updates" | "settings-updates")
     }
     fn matches(&self, query: &str) -> bool {
         let haystack = format!(
@@ -516,7 +522,7 @@ impl PixelCraft {
                 .show(ui, |ui| {
                     let results: Vec<_> = SETTINGS_ENTRIES
                         .iter()
-                        .filter(|e| e.matches(&query))
+                        .filter(|e| e.visible_in(self.webos) && e.matches(&query))
                         .collect();
                     if results.is_empty() {
                         ui.label("No settings found. Try another search or Clear.");
@@ -558,7 +564,7 @@ impl PixelCraft {
                             });
                             for destination in Page::ALL {
                                 let response =
-                                    ui.selectable_label(page == destination, destination.label());
+                                    ui.selectable_label(page == destination, destination.navigation_label(self.webos));
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| {
                                     d.insert_temp(
@@ -594,10 +600,10 @@ impl PixelCraft {
             self.power.settings.sidebar_layout = None;
             let mut selected = page;
             let _selector = egui::ComboBox::from_id_salt("settings-page-selector")
-                .selected_text(page.label())
+                .selected_text(page.navigation_label(self.webos))
                 .show_ui(ui, |ui| {
                     for destination in Page::ALL {
-                        ui.pc_selectable_value(&mut selected, destination, destination.label());
+                        ui.pc_selectable_value(&mut selected, destination, destination.navigation_label(self.webos));
                     }
                 });
             #[cfg(test)]
@@ -631,10 +637,10 @@ impl PixelCraft {
             .id_salt(("settings-page", page.id()))
             .max_height(height)
             .show(ui, |ui| {
-                ui.heading(page.label());
+                ui.heading(page.navigation_label(self.webos));
                 ui.small("Application preferences. Changes apply immediately.");
                 self.settings_page_controls(ui, page);
-                if page.has_defaults() {
+                if page.has_defaults() && !(self.webos && page == Page::Updates) {
                     ui.add_space(12.);
                     let reset = ui.pc_button("Reset this page");
                     #[cfg(test)]
@@ -1013,16 +1019,18 @@ impl PixelCraft {
                 ui.small("Assistant access is an explicit opt-in for the active editor. Opening Settings never enables it.");
             }
             Page::Updates => {
-                self.settings_control(ui, "settings-background-updates", |app, ui| {
-                    let r = ui.pc_checkbox(
-                        &mut app.power.preferences.background_updates,
-                        "Download and verify updates in the background",
-                    );
-                    if r.changed() {
-                        app.background_update_attempt = None;
-                    }
-                    r
-                });
+                if !self.webos {
+                    self.settings_control(ui, "settings-background-updates", |app, ui| {
+                        let r = ui.pc_checkbox(
+                            &mut app.power.preferences.background_updates,
+                            "Download and verify updates in the background",
+                        );
+                        if r.changed() {
+                            app.background_update_attempt = None;
+                        }
+                        r
+                    });
+                }
                 self.settings_control(ui, "settings-about", |app, ui| {
                     let r = ui.pc_button("About PixelCraft…");
                     if r.clicked() {
@@ -1031,7 +1039,9 @@ impl PixelCraft {
                     }
                     r
                 });
-                ui.small("Install verified updates from About PixelCraft.");
+                if !self.webos {
+                    ui.small("Install verified updates from About PixelCraft.");
+                }
             }
         }
     }

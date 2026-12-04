@@ -802,6 +802,7 @@ struct PixelCraft {
     rename_frame: Option<(EditorId, u32, String)>,
     help: bool,
     about: bool,
+    webos: bool,
     github_texture: egui::TextureHandle,
     about_info: AboutInfo,
     update_job: Option<std::sync::mpsc::Receiver<Result<Release, String>>>,
@@ -1033,6 +1034,10 @@ impl PixelCraft {
             rename_frame: None,
             help: false,
             about: false,
+            #[cfg(target_arch = "wasm32")]
+            webos: web::workspace::hosted(),
+            #[cfg(not(target_arch = "wasm32"))]
+            webos: false,
             github_texture: {
                 let icon = image::load_from_memory(include_bytes!("../assets/github-mark.png"))
                     .expect("bundled GitHub icon")
@@ -4007,6 +4012,9 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
                         self.menu_items(ui, items, &mut action);
                     })
                 });
+            }
+            if self.webos {
+                return;
             }
             let menus_right = ui.cursor().left();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -11625,6 +11633,9 @@ mod tests {
 
 impl PixelCraft {
     fn check_updates(&mut self, ctx: &egui::Context) {
+        if self.webos {
+            return;
+        }
         if self.download_job.is_none() && self.downloaded_update.is_none() {
             self.background_update_attempt = None;
         }
@@ -11691,20 +11702,28 @@ impl PixelCraft {
                 ui.label("Small pixels. Endless possibilities.");
                 ui.separator();
                 ui.label(format!("Developed by {}", self.about_info.developer));
-                ui.horizontal(|ui| {
-                    ui.label("Made with");
-                    ui.pc_hyperlink_to(
-                        "Craft Anything",
-                        "https://github.com/storytold/craft-anything",
-                    );
-                    ui.label("by");
-                    ui.pc_hyperlink_to("ArtCraft", "https://getartcraft.com/");
-                });
-                if let Some(url) = self.about_info.github_url() {
-                    ui.pc_hyperlink_to("PixelCraft on GitHub", url);
+                if self.webos {
+                    ui.label("Made with Craft Anything by ArtCraft");
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label("Made with");
+                        ui.pc_hyperlink_to(
+                            "Craft Anything",
+                            "https://github.com/storytold/craft-anything",
+                        );
+                        ui.label("by");
+                        ui.pc_hyperlink_to("ArtCraft", "https://getartcraft.com/");
+                    });
+                    if let Some(url) = self.about_info.github_url() {
+                        ui.pc_hyperlink_to("PixelCraft on GitHub", url);
+                    }
                 }
                 ui.separator();
                 ui.label(format!("Installed version: {INSTALLED_VERSION}"));
+                if self.webos {
+                    ui.small("MIT License · © 2026 PixelCraft contributors");
+                    return;
+                }
                 ui.label(format!(
                     "Latest GitHub release: {}",
                     self.latest_release

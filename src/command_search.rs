@@ -143,6 +143,9 @@ impl PixelCraft {
             append(&mut entries, &mut seen, self, group, items);
         }
         for setting in productivity_ui::settings::SETTINGS_ENTRIES {
+            if !setting.visible_in(self.webos) {
+                continue;
+            }
             let id = format!("action:{}", setting.id);
             if seen.insert(id.clone()) {
                 entries.push(Entry {
