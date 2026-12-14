@@ -15,6 +15,7 @@ mod color_profiles;
 mod color_wheel;
 mod command_search;
 mod curve_tool;
+mod dialog_presentation;
 mod display_profiles;
 mod editor_filters;
 mod export_actions;
@@ -2393,6 +2394,9 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
     }
 
     fn dialog_open(&self) -> bool {
+        self.studio.open || self.blocking_dialog_open()
+    }
+    fn blocking_dialog_open(&self) -> bool {
         self.pending.is_some()
             || self.new_dialog
             || self.settings_open
@@ -2415,9 +2419,10 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
             || self.file_path.is_some()
             || self.shortcut_edit.is_some()
             || self.shortcut_settings_open
-            || self.studio.open
+            || (self.studio.open && !self.rotation_preview_active())
             || self.studio.sheet_open
             || self.studio.tiles_open
+            || self.studio_modal_open()
             || self.extensions_open
             || self.command_search.open
             || self.status.starts_with("Could not")
@@ -5555,7 +5560,7 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
         let mut open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Drawing Grid")
+        dialog_presentation::window(ctx, "Drawing Grid")
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
@@ -7041,7 +7046,7 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
             let mut action = None;
             let mut change = None;
             let mut asset = None;
-            egui::Window::new("PixelCraft extensions")
+            dialog_presentation::window(ctx, "PixelCraft extensions")
                 .open(&mut open)
                 .default_width(560.)
                 .show(ctx, |ui| {
@@ -7229,6 +7234,7 @@ impl PixelCraft {
         ui_icons::set_bindings(ui.ctx(), &self.custom_shortcuts);
         self.dark_mode = ui.ctx().theme() == egui::Theme::Dark;
         let ctx = ui.ctx().clone();
+        dialog_presentation::begin(&ctx);
         let comfortable = self.power.comfortable();
         self.power.apply_density(&ctx);
         ui.spacing_mut().button_padding = Vec2::new(
@@ -7322,6 +7328,18 @@ impl PixelCraft {
             self.download_job = None;
         }
         self.start_update_download(&ctx, true);
+        // A newly shown backdrop has no previous-pass hit-test history yet.
+        // Ignore that transition's pointer input and release root keyboard focus;
+        // subsequent passes are blocked by the real modal backdrop.
+        if self.blocking_dialog_open() && ctx.memory(|memory| memory.top_modal_layer().is_none()) {
+            ctx.input_mut(|input| input.pointer = egui::PointerState::default());
+            ctx.stop_dragging();
+            ctx.memory_mut(|memory| {
+                if let Some(id) = memory.focused() {
+                    memory.surrender_focus(id);
+                }
+            });
+        }
         self.about_dialog(&ctx);
         self.settings_dialog(&ctx);
         if self.save_job.is_some() && ctx.input(|i| i.viewport().close_requested()) {
@@ -7359,13 +7377,6 @@ impl PixelCraft {
         } else if self.playing {
             self.refresh_frame_cache(&ctx);
             ctx.request_repaint_after(self.update_playback_clock(Instant::now()));
-        }
-        if self.dialog_open()
-            && (self.command_search.open
-                || !self.rotation_preview_active()
-                || self.pending.is_some())
-        {
-            ui.disable();
         }
         egui::Panel::top("menu")
             .exact_size(if comfortable { 36. } else { 32. })
@@ -7569,6 +7580,7 @@ impl PixelCraft {
             self.power_dialogs(&ctx);
         }
         self.show_command_search(&ctx);
+        dialog_presentation::finish(&ctx);
         self.poll_clipboard(&ctx);
         self.poll_bridge(&ctx);
         if let Some(path) = &self.shot {
@@ -11689,7 +11701,7 @@ impl PixelCraft {
             return;
         }
         let mut open = self.about;
-        egui::Window::new("About PixelCraft")
+        dialog_presentation::window(ctx, "About PixelCraft")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)

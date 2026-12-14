@@ -1,0 +1,9 @@
+# Consistent desktop dialog dimming
+
+Approved by the user's request to implement the preceding proposed fix. Desktop dialogs must block background input without visually disabling the entire editor, and display one consistent theme-aware backdrop behind the active dialog and its popups. The inactive editor (including custom artwork, reference windows and controls) must retain its normal rendering beneath that backdrop. Genuine disabled controls retain their normal disabled treatment.
+
+Use the existing Rust/egui desktop architecture, with no new dependencies or Android/CLI/MCP changes. Preserve window positions, manual resizing, title dragging, close/Cancel/Escape behavior, non-destructive palette previews and Undo. Ordinary floating reference windows and Undo History remain nonmodal companions and must sit underneath a true modal. Rotation preview retains its deliberate interactive canvas behavior.
+
+The shared presentation helper reserves a backdrop before each modal's contents. The frame coordinator activates exactly one backdrop for the frontmost active modal; standard Modal wrappers use a transparent internal backdrop, and modal Window implementations share registration/layering. One subtle black backdrop uses alpha 48 in dark mode and 80 in light mode. Popups belonging to the active dialog remain above it. Background interaction is prevented by full-screen hit targets, egui modal focus and application command/canvas guards, not by changing the root UI's enabled state. On the first modal pass, before the backdrop has hit-test history, discard pointer input and release prior editor focus. Distinguish interactive rotation from unrelated blocking dialogs.
+
+Verification must cover both themes, ordinary and palette/About windows, nested dialogs, popup layering, root click/keyboard blocking, dismissal, viewport sizing and stable rendering. No release/push is requested in this task.

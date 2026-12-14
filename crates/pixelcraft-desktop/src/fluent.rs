@@ -67,10 +67,11 @@ pub(super) fn modal_dialog_sized(
     let offset_id = id.with("offset");
     let offset = ctx.data(|data| data.get_temp::<Vec2>(offset_id).unwrap_or_default());
     let popup_open = egui::Popup::is_any_open(ctx);
+    dialog_presentation::register(ctx, egui::LayerId::new(egui::Order::Foreground, id));
     let modal = egui::Modal::new(id)
         .area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, offset))
         .frame(egui::Frame::window(&ctx.style_of(ctx.theme())))
-        .backdrop_color(Color32::from_black_alpha(80))
+        .backdrop_color(Color32::TRANSPARENT)
         .show(ctx, |ui| {
             ui.set_width(preferred_width.min((ctx.content_rect().width() - 32.).max(100.)));
             let (header, _) =

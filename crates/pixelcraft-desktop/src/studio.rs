@@ -538,7 +538,7 @@ impl PixelCraft {
             if self.studio.restore_job.is_some()
                 && self.studio.restore_started.elapsed() >= Duration::from_millis(250)
             {
-                egui::Window::new("Workspace recovery")
+                dialog_presentation::window(ctx, "Workspace recovery")
                     .resizable(false)
                     .show(ctx, |ui| {
                         ui.horizontal(|ui| {
@@ -552,7 +552,7 @@ impl PixelCraft {
         let mut restore = None;
         let mut discard = None;
         let mut salvage = None;
-        egui::Window::new("Workspace recovery")
+        dialog_presentation::window(ctx, "Workspace recovery")
             .resizable(false)
             .show(ctx, |ui| {
                 ui.label("Choose which backups to restore or discard.");
@@ -1246,6 +1246,14 @@ impl PixelCraft {
         });
     }
 
+    pub(super) fn studio_modal_open(&self) -> bool {
+        self.studio.canvas_resize.is_some()
+            || self.studio.tile_conversion.is_some()
+            || self.studio.restore_candidate.is_some()
+            || (self.studio.restore_job.is_some()
+                && self.studio.restore_started.elapsed() >= Duration::from_millis(250))
+    }
+
     pub(super) fn rotation_preview_active(&self) -> bool {
         self.studio.open && self.studio.rotation_preview
     }
@@ -1607,7 +1615,7 @@ impl PixelCraft {
         } else {
             "Canvas size"
         };
-        egui::Window::new(title)
+        dialog_presentation::window(ctx, title)
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
@@ -1723,7 +1731,7 @@ impl PixelCraft {
         };
         let mut open = true;
         let mut export = false;
-        egui::Window::new("Export Tileset Atlas")
+        dialog_presentation::window(ctx, "Export Tileset Atlas")
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
@@ -1758,7 +1766,7 @@ impl PixelCraft {
             return;
         }
         let mut open = true;
-        egui::Window::new("Tileset browser")
+        dialog_presentation::window(ctx, "Tileset browser")
             .open(&mut open)
             .default_width(350.)
             .show(ctx, |ui| {
@@ -1983,7 +1991,7 @@ impl PixelCraft {
         let mut open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Convert layer to tilemap")
+        dialog_presentation::window(ctx, "Convert layer to tilemap")
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
@@ -2015,7 +2023,12 @@ impl PixelCraft {
         self.tile_conversion_dialog(ctx);
         if self.studio.open {
             let mut open = true;
-            egui::Window::new("Drawing & selection studio")
+            let window = if self.rotation_preview_active() {
+                egui::Window::new("Drawing & selection studio")
+            } else {
+                dialog_presentation::window(ctx, "Drawing & selection studio")
+            };
+            window
                 .open(&mut open)
                 .default_width(370.)
                 .show(ctx, |ui| {
@@ -2581,6 +2594,108 @@ fn write_recovery_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_about_during_rotation_blocks_the_first_root_click() {
+        let ctx = egui::Context::default();
+        let mut editor = PixelCraft::with_context(&ctx, None);
+        editor.studio.open = true;
+        editor.studio.rotation_preview = true;
+        for frame in 0..5 {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1180., 840.))),
+                time: Some(ctx.cumulative_frame_nr() as f64 * 0.1),
+                ..Default::default()
+            };
+            if frame == 4 {
+                editor.about = true;
+                let pos = Pos2::new(180., 48.);
+                raw.events = vec![egui::Event::PointerMoved(pos)];
+                for pressed in [true, false] {
+                    raw.events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            let mut output = ctx.run_ui(raw, |ui| editor.render(ui));
+            output.textures_delta.clear();
+        }
+        assert!(editor.about);
+        assert!(
+            !editor.new_dialog,
+            "rotation exempted an unrelated modal from input blocking"
+        );
+    }
+
+    #[test]
+    fn recovery_dialogs_block_shortcuts_and_rotation_only_exempts_its_own_window() {
+        let ctx = egui::Context::default();
+        let mut editor = PixelCraft::with_context(&ctx, None);
+        editor.studio.open = true;
+        editor.studio.rotation_preview = true;
+        assert!(!editor.blocking_dialog_open());
+        editor.about = true;
+        assert!(editor.blocking_dialog_open());
+        editor.about = false;
+        editor.studio.open = false;
+        for pending in [false, true] {
+            let (release, wait) = std::sync::mpsc::channel();
+            if pending {
+                editor.studio.restore_job = Some(std::thread::spawn(move || {
+                    wait.recv().unwrap();
+                    Ok(None)
+                }));
+                editor.studio.restore_started = Instant::now() - Duration::from_secs(1);
+            } else {
+                editor.studio.restore_candidate = Some(editor.workspace());
+            }
+            assert!(editor.dialog_open());
+            for frame in 0..4 {
+                let modifiers = egui::Modifiers {
+                    ctrl: true,
+                    command: true,
+                    ..Default::default()
+                };
+                let mut raw = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1180., 840.))),
+                    time: Some(ctx.cumulative_frame_nr() as f64 * 0.1),
+                    ..Default::default()
+                };
+                if frame == 3 {
+                    ctx.memory_mut(|m| {
+                        if let Some(id) = m.focused() {
+                            m.surrender_focus(id);
+                        }
+                    });
+                    raw.events.push(egui::Event::Key {
+                        key: egui::Key::N,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    });
+                }
+                let mut output = ctx.run_ui(raw, |ui| editor.render(ui));
+                output.textures_delta.clear();
+            }
+            assert!(!editor.new_dialog, "recovery allowed Ctrl+N");
+            editor.studio.restore_candidate = None;
+            if pending {
+                release.send(()).unwrap();
+                editor
+                    .studio
+                    .restore_job
+                    .take()
+                    .unwrap()
+                    .join()
+                    .unwrap()
+                    .unwrap();
+            }
+        }
+    }
 
     #[test]
     fn crop_waits_for_worker_and_preserves_edits_made_while_pending() {

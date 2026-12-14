@@ -1,4 +1,6 @@
 //! Rendered UI checks exercise the same widget tree without a display server.
+#[path = "ui_dialog_theme_tests.rs"]
+mod dialog_theme;
 #[path = "ui_discovery_tests.rs"]
 mod discovery;
 use super::*;
@@ -414,6 +416,16 @@ fn rendered_editor_themes_scaling_and_menu_snapshots() {
         ("light", 2., "commands", 683.),
         ("dark", 1., "dialog", 1180.),
         ("light", 1., "dialog", 1180.),
+        ("dark", 1., "new-dialog", 1920.),
+        ("light", 1., "new-dialog", 1920.),
+        ("dark", 1., "palette-dialog", 1920.),
+        ("light", 1., "palette-dialog", 1920.),
+        ("dark", 1., "about-dialog", 1920.),
+        ("light", 1., "about-dialog", 1920.),
+        ("dark", 1., "nested-dialog", 1920.),
+        ("light", 1., "nested-dialog", 1920.),
+        ("dark", 1., "small-dialog", 1366.),
+        ("light", 1., "small-dialog", 1366.),
         ("custom", 1.5, "editor", 1180.),
         ("light", 1., "matrix-768", 1366.),
         ("light", 1.25, "matrix-768", 1366.),
@@ -428,7 +440,7 @@ fn rendered_editor_themes_scaling_and_menu_snapshots() {
     ] {
         if std::env::var("PIXELCRAFT_UI_REVIEW_SCENE")
             .ok()
-            .is_some_and(|selected| selected != scene)
+            .is_some_and(|selected| !selected.split(',').any(|s| s == scene))
         {
             continue;
         }
@@ -448,7 +460,7 @@ fn rendered_editor_themes_scaling_and_menu_snapshots() {
             } else {
                 width
             },
-            if scene == "matrix-768" {
+            if scene == "matrix-768" || scene == "small-dialog" {
                 768. / scale
             } else if scene == "matrix-1080" || (scene == "editor" && theme == "light") {
                 1080. / scale
@@ -470,8 +482,15 @@ fn rendered_editor_themes_scaling_and_menu_snapshots() {
             );
             a.doc.layers[0].cels[0][0] = [100, 200, 100, 255];
         }
-        if scene == "dialog" {
-            a.new_dialog = true;
+        match scene {
+            "dialog" | "new-dialog" => a.new_dialog = true,
+            "palette-dialog" | "small-dialog" => a.open_palette_editor(),
+            "about-dialog" => a.about = true,
+            "nested-dialog" => {
+                a.about = true;
+                a.help = true;
+            }
+            _ => {}
         }
         if scene == "commands" {
             a.open_command_search();

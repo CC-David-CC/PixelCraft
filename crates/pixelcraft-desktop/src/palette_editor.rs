@@ -372,7 +372,7 @@ impl PixelCraft {
         let default_size = egui::vec2(900., 610.).min(max_size);
         let modal_layer =
             egui::LayerId::new(egui::Order::Foreground, egui::Id::new("palette-editor"));
-        ctx.memory_mut(|memory| memory.set_modal_layer(modal_layer));
+        dialog_presentation::register(ctx, modal_layer);
         let mut open = true;
         let mut actions = EditorActions::default();
         egui::Window::new("Palette editor")
