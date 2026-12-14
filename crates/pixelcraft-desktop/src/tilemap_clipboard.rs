@@ -560,6 +560,7 @@ fn prepare_selected_tile_colors_until(
         return Err("Tile paste cancelled".into());
     }
     doc.palette = base;
+    doc.normalize_palette_layout();
     result.color_mode = doc.color_mode;
     result.transparent_index = doc.transparent_index;
     Ok(result)

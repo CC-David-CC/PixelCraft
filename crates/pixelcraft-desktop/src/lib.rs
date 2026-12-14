@@ -31,6 +31,7 @@ use freehand_stroke::{BrushDynamics, StrokeStabilizer};
 mod ui_icons;
 use ui_icons::UiIcons;
 mod palette_conversion;
+mod palette_editor;
 mod productivity_ui;
 mod retouch_tool;
 
@@ -675,6 +676,7 @@ struct PixelCraft {
     curve_draft: Option<curve_tool::CurveDraft>,
     text_draft: Option<sprite_text::TextDraft>,
     palette_conversion: Option<palette_conversion::PaletteConversion>,
+    palette_editor: Option<palette_editor::PaletteEditor>,
     profile_dialog: Option<color_profiles::ProfileDialog>,
     selection_tools: selection_tools::SelectionTools,
     display_profile: display_profiles::DisplayProfile,
@@ -926,6 +928,7 @@ impl PixelCraft {
             curve_draft: None,
             text_draft: None,
             palette_conversion: None,
+            palette_editor: None,
             profile_dialog: None,
             selection_tools: selection_tools::SelectionTools::default(),
             display_profile: display_profiles::DisplayProfile::default(),
@@ -2233,7 +2236,7 @@ impl PixelCraft {
             ui.heading("Color & project");let mut mode=edited.color_mode;
             egui::ComboBox::from_label("Color mode").selected_text(format!("{:?}",mode)).show_ui(ui,|ui|{for value in [ColorMode::Rgba,ColorMode::Indexed,ColorMode::Grayscale]{ui.pc_selectable_value(&mut mode,value,format!("{:?}",value));}});if mode!=edited.color_mode{if mode==ColorMode::Indexed{indexed_options=true;}else if mode==ColorMode::Grayscale{grayscale_conversion=true;}else{rgba_conversion=true;}}
             if ui.pc_button("Palette and Color Conversion…").clicked(){indexed_options=true;}
-            let mut palette_size=edited.palette.len();ui.add(egui::DragValue::new(&mut palette_size).range(1..=256).prefix("Palette entries "));if palette_size!=edited.palette.len(){edited.palette.resize(palette_size,[0,0,0,255]);edited.palette_names.resize(palette_size,String::new());for p in &mut edited.frame_palettes{p.resize(palette_size,[0,0,0,255]);}let mode=edited.color_mode;edited.set_color_mode(mode);self.palette_index=self.palette_index.min(palette_size-1);}
+            let mut palette_size=edited.palette.len();ui.add(egui::DragValue::new(&mut palette_size).range(1..=256).prefix("Palette entries "));if palette_size!=edited.palette.len(){edited.palette.resize(palette_size,[0,0,0,255]);edited.palette_names.resize(palette_size,String::new());edited.normalize_palette_layout();for p in &mut edited.frame_palettes{p.resize(palette_size,[0,0,0,255]);}let mode=edited.color_mode;edited.set_color_mode(mode);self.palette_index=self.palette_index.min(palette_size-1);}
             ui.small(format!("Canvas: {} × {} · Limit: 16384 per side, 128 million pixels across layers and frames",edited.width,edited.height));
             let mut aspect = edited.pixel_aspect();
             ui.horizontal(|ui| {
@@ -2400,6 +2403,7 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
             || self.editor_filter.is_some()
             || self.text_draft.is_some()
             || self.palette_conversion.is_some()
+            || self.palette_editor.is_some()
             || self.profile_dialog.is_some()
             || self.selection_tools.open()
             || self.rename_frame.is_some()
@@ -6132,7 +6136,8 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
         }
         let rotation_preview = self.rotation_preview(ui, board);
         if let Some(t) = self
-            .palette_texture()
+            .palette_edit_texture()
+            .or(self.palette_texture())
             .or(self.filter_texture())
             .or(rotation_preview.as_ref())
             .or(self.canvas_transform_texture())
@@ -6841,6 +6846,7 @@ if ui.pc_button("Capture selection as tile").clicked(){capture=true;}});
         self.filters_dialog(ctx);
         self.sprite_text_dialog(ctx);
         self.palette_conversion_dialog(ctx);
+        self.palette_editor_dialog(ctx);
         self.document_profile_dialog(ctx);
         self.selection_tools_dialog(ctx);
         if self.animation_export.is_some()

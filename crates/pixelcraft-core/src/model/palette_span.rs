@@ -176,6 +176,7 @@ impl Document {
             .collect();
 
         let mut next = self.clone();
+        next.materialize_palette_layout();
         next.palette.clone_from(&ramps[0].colors);
         for (palette, &variant) in next.frame_palettes.iter_mut().zip(&frame_variant) {
             if !palette.is_empty() {
@@ -190,6 +191,16 @@ impl Document {
             names[remap[slot] - low] = next.palette_names[slot].clone();
         }
         next.palette_names.splice(low..=high, names);
+        if !next.palette_layout.is_empty() {
+            let mut cells = vec![None; steps];
+            cells[0] = next.palette_layout[low];
+            cells[steps - 1] = next.palette_layout[high];
+            if let Some(slot) = reserved {
+                cells[remap[slot] - low] = next.palette_layout[slot];
+            }
+            next.palette_layout.splice(low..=high, cells);
+            next.normalize_palette_layout();
+        }
         next.transparent_index = remap.get(transparent).copied().unwrap_or(transparent);
         next.drawing_index = self.drawing_index.and_then(|slot| remap.get(slot).copied());
         if indexed {

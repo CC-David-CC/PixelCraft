@@ -346,10 +346,16 @@ impl Document {
             next.palette = palette;
             next.frame_palettes.clear();
             next.palette_names.clear();
+            next.palette_layout.clear();
         }
+        next.materialize_palette_layout();
         let base = reserve(&mut next.palette, previous, transparent);
         next.palette_names.resize(next.palette.len(), String::new());
         next.palette_names.swap(base.from, base.to);
+        next.normalize_palette_layout();
+        if !next.palette_layout.is_empty() {
+            next.palette_layout.swap(base.from, base.to);
+        }
         let swaps: Vec<_> = next
             .frame_palettes
             .iter_mut()

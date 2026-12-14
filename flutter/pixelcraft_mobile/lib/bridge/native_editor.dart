@@ -4,6 +4,8 @@ import 'dart:ffi';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'palette_preview_packet.dart';
+
 /// Owns all FFI calls and borrowed memory on one serialized worker isolate.
 class NativeEditor {
   Isolate? _isolate;
@@ -187,7 +189,7 @@ void _worker(List<Object> init) {
             session,
             command['op'] as int,
             command['a'] as int,
-            command['b'] as int,
+            command['op'] == 32 ? 1 : command['b'] as int,
             input,
           ),
         );
@@ -195,8 +197,29 @@ void _worker(List<Object> init) {
           final state =
               jsonDecode(utf8.decode(response.$2)) as Map<String, dynamic>;
           session = (state['session'] as num).toInt();
+          if (state.containsKey('palette_slot_map')) {
+            result['paletteSlotMap'] = state['palette_slot_map'];
+          }
+        } else if (response.$1 == 7) {
+          final preview = decodePalettePreview(response.$2);
+          result['palettePreview'] = preview.metadata;
+          result['paletteRgba'] = TransferableTypedData.fromList([
+            preview.rgba,
+          ]);
         } else if (response.$1 == 6) {
           result['value'] = jsonDecode(utf8.decode(response.$2));
+          if (command['op'] == 32) {
+            final value = result['value'] as Map;
+            result['palettePreview'] = {
+              'palette': value['palette'],
+              'cells': value['cells'],
+              if (value.containsKey('slot_map')) 'slot_map': value['slot_map'],
+            };
+            result['paletteRgba'] = TransferableTypedData.fromList([
+              Uint8List.fromList(List<int>.from(value['rgba'] as List)),
+            ]);
+            result.remove('value');
+          }
         } else if (response.$1 == 5) {
           result['recovery'] = TransferableTypedData.fromList([response.$2]);
         } else if (response.$1 == 3) {
@@ -216,16 +239,21 @@ void _worker(List<Object> init) {
         ];
       }
 
-      final frame = native.read(
-        native.request(
-          session,
-          7,
-          command['action'] == 'preview' ? command['a'] as int : 0,
-          command['action'] == 'preview' ? 1 : 0,
-          0,
-        ),
-      );
-      result['rgba'] = TransferableTypedData.fromList([frame.$2]);
+      final paletteRgba = result.remove('paletteRgba');
+      if (paletteRgba != null) {
+        result['rgba'] = paletteRgba;
+      } else {
+        final frame = native.read(
+          native.request(
+            session,
+            7,
+            command['action'] == 'preview' ? command['a'] as int : 0,
+            command['action'] == 'preview' ? 1 : 0,
+            0,
+          ),
+        );
+        result['rgba'] = TransferableTypedData.fromList([frame.$2]);
+      }
       if (command['onion'] == true && command['action'] != 'preview') {
         final image = native.read(native.request(session, 21, 1, 1, 0));
         result['onion'] = TransferableTypedData.fromList([image.$2]);

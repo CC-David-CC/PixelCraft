@@ -4,6 +4,42 @@ use sha2::{Digest, Sha256};
 use std::{path::PathBuf, time::Instant};
 
 #[test]
+#[ignore = "requires local Autumn Breeze projects; reads originals without writing"]
+fn saved_projects_share_palette_preview_and_preserve_all_frames() {
+    use pixelcraft_automation::palette_draft::PaletteDraft;
+    use serde_json::json;
+    let paths: Vec<PathBuf> = serde_json::from_str(
+        &std::env::var("PIXELCRAFT_ACCEPT_PROJECTS").expect("JSON input paths"),
+    )
+    .unwrap();
+    assert_eq!(paths.len(), 2);
+    for path in paths {
+        let hash = Sha256::digest(std::fs::read(&path).unwrap());
+        let source = formats::load(&path).unwrap();
+        let original = source.clone();
+        let draft = PaletteDraft::new(&[json!({
+            "op": "palette-swap", "first": 1, "second": 2, "preserve_artwork": true,
+        })])
+        .unwrap();
+        let start = Instant::now();
+        let preview = draft.preview(&source).unwrap();
+        assert_eq!(preview.draft, draft);
+        assert_eq!((preview.slot_map[1], preview.slot_map[2]), (2, 1));
+        for frame in 0..source.durations.len() {
+            assert_eq!(preview.document.composite(frame), source.composite(frame));
+        }
+        assert_eq!(source, original);
+        assert_eq!(hash, Sha256::digest(std::fs::read(&path).unwrap()));
+        eprintln!(
+            "PALETTE ACCEPT {}: {} frames preserved, shared request/mapping verified, elapsed={:?}",
+            path.display(),
+            source.durations.len(),
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires local Autumn Breeze projects; writes disposable acceptance outputs"]
 fn saved_day_and_night_projects_render_save_reopen_and_export() {
     let paths: Vec<PathBuf> = serde_json::from_str(

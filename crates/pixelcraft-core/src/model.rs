@@ -16,6 +16,9 @@ pub use indexed_conversion::{IndexedDithering, IndexedFit};
 mod layer_conversion;
 mod layer_operations;
 mod layer_order;
+mod palette_edit;
+mod palette_layout;
+pub use palette_edit::PaletteAdjustment;
 mod palette_span;
 mod palette_tools;
 pub use palette_tools::PaletteSort;
@@ -1336,6 +1339,12 @@ pub struct Document {
     pub palette: Vec<Pixel>,
     #[serde(default)]
     pub palette_names: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "palette_layout::decode_layout"
+    )]
+    pub palette_layout: Vec<Option<[i16; 2]>>,
     #[serde(default)]
     pub frame_palettes: Vec<Vec<Pixel>>,
     #[serde(default)]
@@ -1580,6 +1589,7 @@ impl Document {
             color_mode: ColorMode::Rgba,
             palette: default_palette(),
             palette_names: vec![],
+            palette_layout: vec![],
             frame_palettes: vec![],
             transparent_index: 0,
             drawing_index: None,
@@ -1728,6 +1738,7 @@ impl Document {
             return Err("Project validation cancelled".into());
         }
         let result: Result<(), String> = (|| {
+            self.validate_palette_layout()?;
             if self.pixel_aspect.is_some_and(|ratio| ratio.contains(&0)) {
                 return Err("Invalid pixel aspect ratio".into());
             }
@@ -3402,6 +3413,7 @@ impl Document {
             self.transparent_index = transparent;
         }
         self.palette = palette;
+        self.palette_layout.clear();
         self.frame_palettes.clear();
         self.drawing_index = None;
         self.set_color_mode(self.color_mode);
@@ -3452,6 +3464,7 @@ impl Document {
             interpolation,
         );
         self.palette.extend_from_slice(&colors[1..steps - 1]);
+        self.normalize_palette_layout();
         for p in &mut self.frame_palettes {
             if !p.is_empty() {
                 let ramp =
@@ -5383,6 +5396,7 @@ impl Document {
         if mode == TilePixelEdit::Shared && id != 0 {
             update(&mut self.tilesets[tileset].tiles[id - 1])?;
             self.palette.extend(added_colors);
+            self.normalize_palette_layout();
             return Ok(());
         }
         let mut artwork: TileRaster = if id == 0 {
@@ -5431,6 +5445,7 @@ impl Document {
         self.layers[layer].cel_meta[frame].artwork_link = None;
         self.layers[layer].prune_cel_links();
         self.palette.extend(added_colors);
+        self.normalize_palette_layout();
         Ok(())
     }
 

@@ -8,7 +8,12 @@
  * another allocator. Write only to caller-owned input buffers (kind 4), before
  * submitting them. Copy returned bytes before freeing the buffer. Never retain
  * a view across free or access/free it concurrently. No Rust layout is exposed.
- * Kinds: error UTF-8=0, state JSON=1, RGBA8=2, native .pixel=3, input=4, private-recovery=5, typed JSON=6.
+ * Kinds: error UTF-8=0, state JSON=1, RGBA8=2, native .pixel=3, input=4, private-recovery=5, typed JSON=6,
+ * palette preview=7: 16-byte header (ASCII PCP1, LE u32 metadata length, width, height),
+ * UTF-8 JSON {palette,cells,slot_map}, then exactly width*height*4 RGBA8 bytes. One owned buffer.
+ * slot_map maps original palette slots to preview slots. Older clients may ignore it.
+ * Palette preview op32 b=1 opts into kind7; b=0 retains legacy kind6 JSON with rgba array.
+ * Palette-only commands op17 add palette_slot_map to the ordinary kind1 state response.
  * Limits: 2 sessions, 64 buffers, 8 MiB each / 32 MiB total, canvas <=256x256.
  */
 uint32_t pc_abi_version(void);

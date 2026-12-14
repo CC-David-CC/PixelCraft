@@ -8,6 +8,8 @@ import 'package:pixelcraft_mobile/bridge/native_editor.dart';
 import 'package:pixelcraft_mobile/editor_controller.dart';
 import 'package:pixelcraft_mobile/main.dart';
 
+import 'support/editor_wait.dart';
+
 class DelayedNative extends NativeEditor {
   final started = Completer<void>();
   final release = Completer<void>();
@@ -60,11 +62,7 @@ void main() {
   testWidgets('Android back protects dirty document', (tester) async {
     final backend = DelayedNative()..dirty = true;
     final editor = EditorController(backend: backend);
-    unawaited(editor.command(2));
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
+    await tester.runAsync(() => editor.command(2));
     await tester.pump();
     expect(editor.ready, true);
     expect(editor.dirty, true);
@@ -88,17 +86,14 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox());
     editor.dispose();
+    await tester.pump(const Duration(milliseconds:150));
   });
   testWidgets('new document is disabled while stroke completes', (
     tester,
   ) async {
     final backend = DelayedNative();
     final editor = EditorController(backend: backend);
-    unawaited(editor.command(2));
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
+    await tester.runAsync(() => editor.command(2));
     await tester.pump();
     expect(editor.error, isNull);
     expect(editor.ready, true);
@@ -112,7 +107,9 @@ void main() {
     final zoom = Matrix4.identity()..scaleByDouble(2, 2, 1, 1);
     viewer.transformationController!.value = zoom;
     editor.begin(Offset.zero);
-    unawaited(editor.end());
+    var ended = false;
+    unawaited(editor.end().whenComplete(() => ended = true));
+    await waitForEditor(tester, () => backend.started.isCompleted);
     await tester.pump();
     expect(backend.started.isCompleted, true);
     expect(editor.dirty, false);
@@ -149,23 +146,12 @@ void main() {
     );
     expect(find.text('Keep your changes?'), findsNothing);
     backend.release.complete();
+    await waitForEditor(tester, () => ended && !editor.busy && editor.dirty);
     await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
     expect(backend.operations, isNot(contains(0)));
     expect(editor.dirty, true);
     await tester.pumpWidget(const SizedBox());
     editor.dispose();
+    await tester.pump(const Duration(milliseconds:150));
   });
 }

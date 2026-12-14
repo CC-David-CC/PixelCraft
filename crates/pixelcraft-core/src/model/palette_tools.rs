@@ -97,6 +97,29 @@ impl Document {
     }
 
     pub(super) fn permute_palette(&mut self, order: &[usize]) -> Result<Vec<usize>, String> {
+        self.permute_palette_until(order, || false)
+    }
+    pub(super) fn permute_palette_until(
+        &mut self,
+        order: &[usize],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<usize>, String> {
+        if cancelled() {
+            return Err("Palette reorder cancelled".into());
+        }
+        let mut next = self.clone();
+        let remap = next.permute_palette_in_place(order, &cancelled)?;
+        if cancelled() {
+            return Err("Palette reorder cancelled".into());
+        }
+        *self = next;
+        Ok(remap)
+    }
+    fn permute_palette_in_place(
+        &mut self,
+        order: &[usize],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<usize>, String> {
         let mut remap = vec![0; order.len()];
         for (new, &old) in order.iter().enumerate() {
             remap[old] = new;
@@ -119,8 +142,15 @@ impl Document {
                 *new = before[old];
             }
         };
+        let old = (0..self.palette.len())
+            .map(|i| Some(self.palette_cell(i)))
+            .collect::<Vec<_>>();
+        self.palette_layout = order.iter().map(|&i| old[i]).collect();
         reorder(&mut self.palette);
         for palette in &mut self.frame_palettes {
+            if cancelled() {
+                return Err("Palette reorder cancelled".into());
+            }
             reorder(palette);
         }
         self.palette_names.resize(order.len(), String::new());
@@ -132,35 +162,52 @@ impl Document {
         let mut shared = HashMap::new();
         for layer in &mut self.layers {
             for cel in &mut layer.cel_meta {
+                if cancelled() {
+                    return Err("Palette reorder cancelled".into());
+                }
                 for pixel in &mut cel.outside {
                     pixel.palette_slot =
                         pixel.palette_slot.map(|slot| map(usize::from(slot)) as u8);
                 }
                 if let Some(indices) = &mut cel.indices {
-                    let mapped = shared.entry(Arc::as_ptr(indices)).or_insert_with(|| {
-                        Arc::new(
-                            indices
-                                .iter()
-                                .map(|&slot| map(slot as usize) as u8)
-                                .collect(),
-                        )
-                    });
-                    *indices = Arc::clone(mapped);
+                    let key = Arc::as_ptr(indices);
+                    let mapped = if let Some(mapped) = shared.get(&key) {
+                        Arc::clone(mapped)
+                    } else {
+                        let mut result = Vec::with_capacity(indices.len());
+                        for chunk in indices.chunks(4096) {
+                            if cancelled() {
+                                return Err("Palette reorder cancelled".into());
+                            }
+                            result.extend(chunk.iter().map(|&slot| map(slot as usize) as u8));
+                        }
+                        let mapped = Arc::new(result);
+                        shared.insert(key, Arc::clone(&mapped));
+                        mapped
+                    };
+                    *indices = mapped;
                 }
             }
         }
         for set in &mut self.tilesets {
             for tile in &mut set.tiles {
                 if let Some(indices) = &mut tile.indices {
-                    let mapped = shared.entry(Arc::as_ptr(indices)).or_insert_with(|| {
-                        Arc::new(
-                            indices
-                                .iter()
-                                .map(|&slot| map(slot as usize) as u8)
-                                .collect(),
-                        )
-                    });
-                    *indices = Arc::clone(mapped);
+                    let key = Arc::as_ptr(indices);
+                    let mapped = if let Some(mapped) = shared.get(&key) {
+                        Arc::clone(mapped)
+                    } else {
+                        let mut result = Vec::with_capacity(indices.len());
+                        for chunk in indices.chunks(4096) {
+                            if cancelled() {
+                                return Err("Palette reorder cancelled".into());
+                            }
+                            result.extend(chunk.iter().map(|&slot| map(slot as usize) as u8));
+                        }
+                        let mapped = Arc::new(result);
+                        shared.insert(key, Arc::clone(&mapped));
+                        mapped
+                    };
+                    *indices = mapped;
                 }
             }
         }

@@ -525,6 +525,7 @@ impl PixelCraft {
                     let mut target = source;
                     target.palette = palette.expect("Apply requires a generated palette");
                     target.palette_names.clear();
+                    target.palette_layout.clear();
                     target.frame_palettes.clear();
                     target.drawing_index = None;
                     target.validate().map(|()| {

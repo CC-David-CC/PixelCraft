@@ -16,11 +16,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final editor = EditorController(backend: DelayedNative());
-      unawaited(editor.command(2));
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
+      await tester.runAsync(() => editor.command(2));
       await tester.pump();
       await tester.pumpWidget(PixelCraftApp(controller: editor));
       await tester.pump(const Duration(milliseconds: 150));
@@ -65,11 +61,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final backend = DelayedNative();
       final editor = EditorController(backend: backend);
-      unawaited(editor.command(2));
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
+      await tester.runAsync(() => editor.command(2));
       await tester.pump();
       await tester.pumpWidget(PixelCraftApp(controller: editor));
       editor.setZen(true);
@@ -108,11 +100,7 @@ void main() {
   ) async {
     final backend = DelayedNative();
     final editor = EditorController(backend: backend);
-    unawaited(editor.command(2));
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
+    await tester.runAsync(() => editor.command(2));
     await tester.pump();
     await tester.pumpWidget(PixelCraftApp(controller: editor));
     editor.setZen(true);

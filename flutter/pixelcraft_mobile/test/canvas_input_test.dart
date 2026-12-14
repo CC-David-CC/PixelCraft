@@ -9,6 +9,7 @@ import 'package:pixelcraft_mobile/editor_controller.dart';
 import 'package:pixelcraft_mobile/main.dart';
 
 import 'editing_safety_test.dart' show DelayedNative;
+import 'support/editor_wait.dart';
 
 class InputNative extends DelayedNative {
   final strokes = <int>[];
@@ -36,11 +37,7 @@ void main() {
     (tester) async {
       final native = InputNative();
       final editor = EditorController(backend: native);
-      unawaited(editor.command(2));
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
+      await tester.runAsync(() => editor.command(2));
       await tester.pump();
       await tester.pumpWidget(PixelCraftApp(controller: editor));
       await tester.pump(const Duration(milliseconds: 150));
@@ -52,9 +49,7 @@ void main() {
       );
       await mouse.up();
       await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
+      await waitForEditor(tester, () => !editor.busy);
       await tester.pump(const Duration(milliseconds: 150));
       expect(native.strokes, isEmpty);
       editor.setTool('Rectangle');
@@ -64,9 +59,7 @@ void main() {
       );
       await pen.up();
       await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
+      await waitForEditor(tester, () => !editor.busy);
       await tester.pump(const Duration(milliseconds: 150));
       expect(native.strokes, [0]);
       expect(editor.tool, 'Rectangle');
@@ -80,11 +73,7 @@ void main() {
     (tester) async {
       final native = InputNative();
       final editor = EditorController(backend: native);
-      unawaited(editor.command(2));
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
+      await tester.runAsync(() => editor.command(2));
       await tester.pump();
       editor.setBrush(8);
       editor.setStylusPressure(true);
@@ -92,9 +81,7 @@ void main() {
       editor.move(Offset.zero, pressure: 1);
       unawaited(editor.end());
       await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
+      await waitForEditor(tester, () => !editor.busy);
       await tester.pump(const Duration(milliseconds: 150));
       expect(native.sizes.first, 2);
       expect(native.sizes.last, 8);

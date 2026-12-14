@@ -187,7 +187,38 @@ impl Registry {
                 ));
             }
             20 => selection::apply(session, &input)?,
-            17 => commands::apply(session, &input)?,
+            17 => {
+                if let Some(slot_map) = commands::apply(session, &input)? {
+                    let mut state = session.state(h);
+                    state["palette_slot_map"] = json!(slot_map);
+                    return Ok((serde_json::to_vec(&state).map_err(|e| e.to_string())?, 1));
+                }
+            }
+            32 => {
+                let preview = commands::preview(session, &input)?;
+                let shown = &preview.document;
+                let rgba = shown
+                    .composite(session.editor.frame)
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>();
+                if b == 1 {
+                    let metadata = serde_json::to_vec(&json!({
+                        "palette": shown.palette_for(session.editor.frame),
+                        "cells": (0..shown.palette.len()).map(|i| shown.palette_cell(i)).collect::<Vec<_>>(),
+                        "slot_map": preview.slot_map
+                    })).map_err(|e| e.to_string())?;
+                    let mut bytes = Vec::with_capacity(16 + metadata.len() + rgba.len());
+                    bytes.extend_from_slice(b"PCP1");
+                    bytes.extend_from_slice(&(metadata.len() as u32).to_le_bytes());
+                    bytes.extend_from_slice(&(shown.width as u32).to_le_bytes());
+                    bytes.extend_from_slice(&(shown.height as u32).to_le_bytes());
+                    bytes.extend_from_slice(&metadata);
+                    bytes.extend_from_slice(&rgba);
+                    return Ok((bytes, 7));
+                }
+                return Ok((serde_json::to_vec(&json!({"palette":shown.palette_for(session.editor.frame),"cells":(0..shown.palette.len()).map(|i|shown.palette_cell(i)).collect::<Vec<_>>(),"slot_map":preview.slot_map,"rgba":rgba})).map_err(|e|e.to_string())?,6));
+            }
             18 => {
                 use pixelcraft_core::model::BrushShape;
                 let shape = match a {
@@ -374,14 +405,37 @@ fn check_document(doc: &Document) -> Result<(), String> {
     doc.validate()?;
     Ok(())
 }
+fn check_update(doc: &Document, deadline: Option<std::time::Instant>) -> Result<(), String> {
+    check_document(doc)?;
+    encode_mobile(doc)?;
+    check_deadline(deadline)
+}
+
+fn check_deadline(deadline: Option<std::time::Instant>) -> Result<(), String> {
+    if deadline.is_some_and(|limit| std::time::Instant::now() >= limit) {
+        return Err("Editing action expired without applying changes".into());
+    }
+    Ok(())
+}
+
 impl MobileSession {
     fn commit(&mut self, doc: Document, label: &'static str) -> Result<(), String> {
-        check_document(&doc)?;
-        encode_mobile(&doc)?;
+        self.commit_with_deadline(doc, label, None)
+    }
+
+    fn commit_with_deadline(
+        &mut self,
+        doc: Document,
+        label: &'static str,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<(), String> {
+        check_update(&doc, deadline)?;
         if doc == self.editor.doc {
+            check_deadline(deadline)?;
             return Ok(());
         }
         let revision = self.next_revision()?;
+        check_deadline(deadline)?;
         self.editor.redo.clear();
         self.editor.push_undo(self.editor.doc.clone(), label);
         self.editor.doc = doc;
@@ -401,7 +455,7 @@ impl MobileSession {
             .ok_or_else(|| "Editor revision exhausted; save and reopen".into())
     }
     fn state(&self, h: u64) -> Value {
-        json!({"session":h,"revision":self.revision,"width":self.editor.doc.width,"height":self.editor.doc.height,"frame":self.editor.frame,"frames":self.editor.doc.durations.len(),"durations":self.editor.doc.durations,"tags":self.editor.doc.tags,"mode":self.editor.doc.color_mode,"palette":self.editor.doc.palette,"palette_names":self.editor.doc.palette_names,"frame_names":(0..self.editor.doc.durations.len()).map(|f|self.editor.doc.frame_name(f).unwrap_or("")).collect::<Vec<_>>(),"references":self.editor.doc.references.iter().enumerate().map(|(index,r)|json!({"index":index,"name":r.name,"width":r.width,"height":r.height,"x":r.x,"y":r.y,"scale":r.scale,"scale_y":r.options.scale_y,"behind":r.behind,"floating":r.floating,"opacity":r.opacity,"visible":r.visible,"locked":r.options.locked})).collect::<Vec<_>>(),"tilesets":self.editor.doc.tilesets.iter().enumerate().map(|(index,t)|json!({"index":index,"name":t.name,"width":t.width,"height":t.height,"count":t.tiles.len()})).collect::<Vec<_>>(),"layer":self.editor.layer,"layers":self.editor.doc.layers.iter().map(|l| json!({"tileset":l.tileset,"name":l.name,"visible":l.visible,"locked":l.locked,"group":l.group,"opacity":l.opacity,"linked":l.cel_meta[self.editor.frame].artwork_link.and_then(|id|l.cel_meta.iter().enumerate().find(|(f,m)|*f!=self.editor.frame&&m.artwork_link==Some(id)).map(|(f,_)|f)),"blend":l.blend})).collect::<Vec<_>>(),"undo":self.editor.undo.len(),"redo":self.editor.redo.len(),"brush_shape":self.editor.doc.brush_shape,"selection":self.editor.selection,"has_clipboard":self.clipboard.is_some(),"dirty":self.editor.doc != self.editor.saved})
+        json!({"session":h,"revision":self.revision,"width":self.editor.doc.width,"height":self.editor.doc.height,"frame":self.editor.frame,"frames":self.editor.doc.durations.len(),"durations":self.editor.doc.durations,"tags":self.editor.doc.tags,"mode":self.editor.doc.color_mode,"palette_slot_count":self.editor.doc.palette.len(),"palette":self.editor.doc.palette_for(self.editor.frame),"palette_layout":(0..self.editor.doc.palette.len()).map(|i|self.editor.doc.palette_cell(i)).collect::<Vec<_>>(),"palette_names":self.editor.doc.palette_names,"frame_names":(0..self.editor.doc.durations.len()).map(|f|self.editor.doc.frame_name(f).unwrap_or("")).collect::<Vec<_>>(),"references":self.editor.doc.references.iter().enumerate().map(|(index,r)|json!({"index":index,"name":r.name,"width":r.width,"height":r.height,"x":r.x,"y":r.y,"scale":r.scale,"scale_y":r.options.scale_y,"behind":r.behind,"floating":r.floating,"opacity":r.opacity,"visible":r.visible,"locked":r.options.locked})).collect::<Vec<_>>(),"tilesets":self.editor.doc.tilesets.iter().enumerate().map(|(index,t)|json!({"index":index,"name":t.name,"width":t.width,"height":t.height,"count":t.tiles.len()})).collect::<Vec<_>>(),"layer":self.editor.layer,"layers":self.editor.doc.layers.iter().map(|l| json!({"tileset":l.tileset,"name":l.name,"visible":l.visible,"locked":l.locked,"group":l.group,"opacity":l.opacity,"linked":l.cel_meta[self.editor.frame].artwork_link.and_then(|id|l.cel_meta.iter().enumerate().find(|(f,m)|*f!=self.editor.frame&&m.artwork_link==Some(id)).map(|(f,_)|f)),"blend":l.blend})).collect::<Vec<_>>(),"undo":self.editor.undo.len(),"redo":self.editor.redo.len(),"brush_shape":self.editor.doc.brush_shape,"selection":self.editor.selection,"has_clipboard":self.clipboard.is_some(),"dirty":self.editor.doc != self.editor.saved})
     }
     fn stroke(
         &mut self,
@@ -615,6 +669,119 @@ pub extern "C" fn pc_stroke(h: u64, phase: u32, buffer: u64, color: u32, size: u
 #[cfg(test)]
 mod quota_tests {
     use super::*;
+    #[test]
+    fn expired_palette_commit_rejects_before_history_or_revision_change() {
+        let mut r = Registry::default();
+        let (state, _) = r.request(0, 0, 8, 8, 0).unwrap();
+        let h = serde_json::from_slice::<Value>(&state).unwrap()["session"]
+            .as_u64()
+            .unwrap();
+        let s = r.sessions.get_mut(&h).unwrap();
+        let original = s.editor.doc.clone();
+        let mut candidate = original.clone();
+        candidate.palette[1] = [12, 34, 56, 255];
+        let expired = std::time::Instant::now();
+        assert!(
+            s.commit_with_deadline(candidate, "Edit", Some(expired))
+                .unwrap_err()
+                .contains("expired")
+        );
+        assert_eq!(s.editor.doc, original);
+        assert!(s.editor.undo.is_empty());
+        assert!(s.editor.redo.is_empty());
+        assert_eq!(s.revision, 1);
+    }
+    #[test]
+    fn palette_draft_preview_and_apply_share_result_and_slot_mapping() {
+        use pixelcraft_core::model::{CLEAR, ColorMode};
+        let mut r = Registry::default();
+        let (state, _) = r.request(0, 0, 8, 8, 0).unwrap();
+        let h = serde_json::from_slice::<Value>(&state).unwrap()["session"]
+            .as_u64()
+            .unwrap();
+        let doc = &mut r.sessions.get_mut(&h).unwrap().editor.doc;
+        doc.import_palette(vec![CLEAR, [100, 20, 30, 255], [0, 0, 200, 255]])
+            .unwrap();
+        doc.set_color_mode(ColorMode::Indexed);
+        doc.set_pixel(0, 0, 0, [100, 20, 30, 255]);
+        let original = doc.clone();
+        let input = r.buffer(br#"{"revision":1,"commands":[{"op":"palette-swap","first":1,"second":2,"preserve_artwork":true},{"op":"palette-adjust","slots":[2],"space":"rgb","delta":[10,0,0]}]}"#.to_vec(),4);
+        let (bytes, kind) = r.request(h, 32, 0, 1, input).unwrap();
+        assert_eq!(kind, 7);
+        let length = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let metadata: Value = serde_json::from_slice(&bytes[16..16 + length]).unwrap();
+        assert_eq!(metadata["slot_map"], json!([0, 2, 1]));
+        assert_eq!(r.sessions[&h].editor.doc, original);
+        assert!(r.sessions[&h].editor.undo.is_empty());
+        let (state, kind) = r.request(h, 17, 0, 0, input).unwrap();
+        assert_eq!(kind, 1);
+        let state: Value = serde_json::from_slice(&state).unwrap();
+        assert_eq!(state["palette_slot_map"], metadata["slot_map"]);
+        assert_eq!(
+            r.sessions[&h]
+                .editor
+                .doc
+                .composite(0)
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>(),
+            bytes[16 + length..]
+        );
+        assert_eq!(r.sessions[&h].editor.undo.len(), 1);
+        let committed = r.sessions[&h].editor.doc.clone();
+        assert!(r.request(h, 32, 0, 1, input).is_err());
+        assert_eq!(r.sessions[&h].editor.doc, committed);
+        r.request(h, 3, 0, 0, 0).unwrap();
+        assert_eq!(r.sessions[&h].editor.doc, original);
+    }
+
+    #[test]
+    fn direct_palette_preview_keeps_mobile_preflight_limits() {
+        let mut r = Registry::default();
+        let (state, _) = r.request(0, 0, 256, 256, 0).unwrap();
+        let h = serde_json::from_slice::<Value>(&state).unwrap()["session"]
+            .as_u64()
+            .unwrap();
+        let doc = &mut r.sessions.get_mut(&h).unwrap().editor.doc;
+        for _ in 1..32 {
+            doc.add_layer();
+        }
+        doc.add_frame(0, false);
+        let original = doc.clone();
+        let input=r.buffer(br#"{"revision":1,"commands":[{"op":"palette-adjust","slots":[1],"space":"rgb","delta":[1,0,0]}]}"#.to_vec(),4);
+        for op in [32, 17] {
+            let error = r.request(h, op, 0, 1, input).unwrap_err();
+            assert!(error.contains("allocation budget"), "{error}");
+            assert_eq!(r.sessions[&h].editor.doc, original);
+            assert!(r.sessions[&h].editor.undo.is_empty());
+        }
+    }
+    #[test]
+    fn binary_palette_preview_is_bounded_and_does_not_commit() {
+        let mut r = Registry::default();
+        let (state, _) = r.request(0, 0, 256, 256, 0).unwrap();
+        let h = serde_json::from_slice::<Value>(&state).unwrap()["session"]
+            .as_u64()
+            .unwrap();
+        let original = r.sessions[&h].editor.doc.clone();
+        let input = r.buffer(br#"{"revision":1,"commands":[{"op":"palette-adjust","slots":[1],"space":"rgb","delta":[10,0,0]}]}"#.to_vec(), 4);
+        let (bytes, kind) = r.request(h, 32, 0, 1, input).unwrap();
+        assert_eq!(kind, 7);
+        assert_eq!(&bytes[..4], b"PCP1");
+        let metadata_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 256);
+        assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 256);
+        assert_eq!(bytes.len(), 16 + metadata_len + 256 * 256 * 4);
+        let metadata: Value = serde_json::from_slice(&bytes[16..16 + metadata_len]).unwrap();
+        assert!(metadata.get("rgba").is_none());
+        assert!(metadata["palette"].is_array());
+        assert!(metadata["cells"].is_array());
+        assert_eq!(r.sessions[&h].editor.doc, original);
+        assert_eq!(r.sessions[&h].revision, 1);
+        assert!(r.sessions[&h].editor.undo.is_empty());
+        // Legacy clients retain their original JSON response unless they opt in.
+        assert_eq!(r.request(h, 32, 0, 0, input).unwrap().1, 6);
+    }
     #[test]
     fn failed_finish_restores_artwork_history_and_accepts_a_fresh_stroke() {
         let mut session = MobileSession {

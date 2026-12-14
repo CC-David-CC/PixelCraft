@@ -65,6 +65,7 @@ impl Document {
             frame_export_ids: Default::default(),
             color_mode: self.color_mode,
             palette: self.palette.clone(),
+            palette_layout: self.palette_layout.clone(),
             palette_names: self.palette_names.clone(),
             frame_palettes: vec![self.palette_for(frame).to_vec()],
             transparent_index: self.transparent_index,

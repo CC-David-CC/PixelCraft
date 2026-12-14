@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'editor_controller.dart';
 import 'widgets/color_dialog.dart';
+import 'widgets/palette_editor.dart';
 import 'widgets/document_tools.dart';
 import 'widgets/pixel_canvas.dart';
 import 'widgets/zen_editor.dart';
@@ -628,6 +629,13 @@ class Inspector extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Colors', style: Theme.of(context).textTheme.titleSmall),
+                TextButton.icon(
+                  onPressed: editor.busy || editor.drawing || !editor.ready
+                      ? null
+                      : () => showPaletteEditor(context, editor),
+                  icon: const Icon(Icons.palette_outlined),
+                  label: const Text('Palette editor…'),
+                ),
                 const SizedBox(height: 14),
                 Row(
                   children: [

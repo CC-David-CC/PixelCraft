@@ -1,6 +1,7 @@
 //! Mobile allowlist over the same validated commands used by desktop automation.
 use super::*;
-pub(super) fn apply(session: &mut MobileSession, bytes: &[u8]) -> Result<(), String> {
+use pixelcraft_automation::palette_draft::{PaletteDraft, PalettePreview};
+fn parse_packet(session: &MobileSession, bytes: &[u8]) -> Result<Value, String> {
     if bytes.len() > 64 * 1024 {
         return Err("Command packet exceeds the mobile budget".into());
     }
@@ -12,6 +13,15 @@ pub(super) fn apply(session: &mut MobileSession, bytes: &[u8]) -> Result<(), Str
     if commands.is_empty() || commands.len() > 32 {
         return Err("Choose 1 to 32 editing commands".into());
     }
+    Ok(packet)
+}
+
+pub(super) fn apply(
+    session: &mut MobileSession,
+    bytes: &[u8],
+) -> Result<Option<Vec<usize>>, String> {
+    let packet = parse_packet(session, bytes)?;
+    let commands = packet["commands"].as_array().ok_or("Expected commands")?;
     if commands.len() == 1 && commands[0]["op"] == "palette-entry" {
         let c = &commands[0];
         let name = c["name"]
@@ -37,43 +47,20 @@ pub(super) fn apply(session: &mut MobileSession, bytes: &[u8]) -> Result<(), Str
                 doc.palette.len() - 1
             }
         };
+        doc.normalize_palette_layout();
         doc.set_palette_color(index, color);
         doc.palette_names.resize(doc.palette.len(), String::new());
         doc.palette_names[index] = name.to_string();
-        return session.commit(doc, "Palette");
+        return session.commit(doc, "Palette").map(|_| None);
     }
-    let (mut layers, mut frames) = (
-        session.editor.doc.layers.len(),
-        session.editor.doc.durations.len(),
-    );
-    for c in commands {
-        match c["op"].as_str().ok_or("Missing edit operation")? {
-            "add-layer" | "add-group" => layers += 1,
-            "add-frame" => frames += 1,
-            "remove-layer" => layers = layers.saturating_sub(1),
-            "remove-frame" => frames = frames.saturating_sub(1),
-            "convert-rgb" | "convert-grayscale" | "convert-indexed" => {
-                let conversion_bytes = session
-                    .editor
-                    .doc
-                    .width
-                    .saturating_mul(session.editor.doc.height)
-                    .saturating_mul(layers)
-                    .saturating_mul(frames)
-                    .saturating_mul(8);
-                if conversion_bytes > RASTER_BUDGET {
-                    return Err("Color conversion exceeds the mobile allocation budget".into());
-                }
-            }
-            "set-layer" | "move-layer" | "set-frame" | "link-cel" | "unlink-cel"
-            | "clear-cel-range" | "set-range-duration" | "add-tag" | "set-tag" | "remove-tag"
-            | "shape" | "fill" | "stroke" | "clear-region" | "copy-region" | "move-region"
-            | "recolor-region" | "edit-tile-pixel" => {}
-            _ => return Err("This editing command is not exposed on Android".into()),
-        }
-        if layers > 32 || frames > 64 {
-            return Err("Mobile layer/frame limit reached".into());
-        }
+    validate_mobile_commands(session, commands)?;
+    if let Ok(draft) = PaletteDraft::new(commands) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let preview = draft.preview_until(&session.editor.doc, &|| {
+            std::time::Instant::now() >= deadline
+        })?;
+        session.commit_with_deadline(preview.document, "Edit", Some(deadline))?;
+        return Ok(Some(preview.slot_map));
     }
     let paints = commands.iter().any(|c| {
         matches!(
@@ -177,7 +164,9 @@ pub(super) fn apply(session: &mut MobileSession, bytes: &[u8]) -> Result<(), Str
             selection::clip_paint(&session.editor, &mut next);
         }
     }
-    session.commit(next, "Edit")
+    session
+        .commit_with_deadline(next, "Edit", Some(deadline))
+        .map(|_| None)
 }
 
 #[cfg(test)]
@@ -277,4 +266,100 @@ mod tests {
         apply(&mut s,br#"{"revision":1,"commands":[{"op":"shape","kind":"line","layer":0,"frame":0,"x":0,"y":0,"x2":0,"y2":0,"color":[255,255,255,255]},{"op":"copy-region","layer":0,"frame":0,"x":0,"y":0,"width":1,"height":1,"to_x":2,"to_y":2}]}"#).unwrap();
         assert_eq!(s.editor.doc.layers[0].cels[0][2 * 8 + 2], [0; 4]);
     }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+    fn session() -> MobileSession {
+        MobileSession {
+            editor: EditorSession::new(Document::new(2, 2)),
+            stroke: None,
+            revision: 1,
+            raster_pixels: RASTER_BUDGET / 4,
+            clipboard: None,
+            prepared_import: None,
+        }
+    }
+    #[test]
+    fn palette_preview_does_not_commit_and_bulk_apply_is_one_undo() {
+        let mut s = session();
+        let original = s.editor.doc.clone();
+        let packet=serde_json::to_vec(&json!({"revision":1,"commands":[{"op":"palette-adjust","slots":[1],"space":"rgb","delta":[10,0,0]}]})).unwrap();
+        let shown = preview(&s, &packet).unwrap();
+        assert_ne!(shown.document.palette, s.editor.doc.palette);
+        assert_eq!(s.revision, 1);
+        assert!(s.editor.undo.is_empty());
+        apply(&mut s, &packet).unwrap();
+        assert_eq!(s.editor.doc, shown.document);
+        assert_eq!(s.editor.undo.len(), 1);
+        assert_ne!(s.editor.doc, original);
+        assert!(preview(&s, &packet).is_err());
+    }
+    #[test]
+    fn palette_preview_rejects_nonpalette_commands() {
+        let s = session();
+        assert!(preview(&s, br#"{"revision":1,"commands":[{"op":"add-layer"}]}"#).is_err());
+    }
+}
+
+fn validate_mobile_commands(session: &MobileSession, commands: &[Value]) -> Result<(), String> {
+    let (mut layers, mut frames) = (
+        session.editor.doc.layers.len(),
+        session.editor.doc.durations.len(),
+    );
+    for c in commands {
+        match c["op"].as_str().ok_or("Missing edit operation")? {
+            "add-layer" | "add-group" => layers += 1,
+            "add-frame" => frames += 1,
+            "remove-layer" => layers = layers.saturating_sub(1),
+            "remove-frame" => frames = frames.saturating_sub(1),
+            "convert-rgb" | "convert-grayscale" | "convert-indexed" | "palette-adjust"
+            | "palette-swap" => {
+                let conversion_bytes = session
+                    .editor
+                    .doc
+                    .width
+                    .saturating_mul(session.editor.doc.height)
+                    .saturating_mul(layers)
+                    .saturating_mul(frames)
+                    .saturating_mul(8);
+                let tile_bytes = session
+                    .editor
+                    .doc
+                    .tilesets
+                    .iter()
+                    .flat_map(|set| &set.tiles)
+                    .fold(0usize, |sum, tile| {
+                        sum.saturating_add(tile.len().saturating_mul(8))
+                    });
+                if conversion_bytes.saturating_add(tile_bytes) > RASTER_BUDGET {
+                    return Err("Color conversion exceeds the mobile allocation budget".into());
+                }
+            }
+            "palette-layout" | "palette-arrange" | "set-layer" | "move-layer" | "set-frame"
+            | "link-cel" | "unlink-cel" | "clear-cel-range" | "set-range-duration" | "add-tag"
+            | "set-tag" | "remove-tag" | "shape" | "fill" | "stroke" | "clear-region"
+            | "copy-region" | "move-region" | "recolor-region" | "edit-tile-pixel" => {}
+            _ => return Err("This editing command is not exposed on Android".into()),
+        }
+        if layers > 32 || frames > 64 {
+            return Err("Mobile layer/frame limit reached".into());
+        }
+    }
+    Ok(())
+}
+
+/// Evaluate the same palette draft as Apply, without creating a session or Undo entry.
+pub(super) fn preview(session: &MobileSession, bytes: &[u8]) -> Result<PalettePreview, String> {
+    let packet = parse_packet(session, bytes)?;
+    let commands = packet["commands"].as_array().ok_or("Expected commands")?;
+    let draft = PaletteDraft::new(commands)?;
+    validate_mobile_commands(session, commands)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let preview = draft.preview_until(&session.editor.doc, &|| {
+        std::time::Instant::now() >= deadline
+    })?;
+    check_update(&preview.document, Some(deadline))?;
+    Ok(preview)
 }

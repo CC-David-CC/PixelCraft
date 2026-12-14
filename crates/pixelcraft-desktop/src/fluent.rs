@@ -505,7 +505,14 @@ impl PixelCraft {
         }
 
         let mut reorder = None;
-        ui.collapsing("Document palette", |ui| {
+        egui::CollapsingHeader::new("Document palette").default_open(false).show(ui, |ui| {
+            let view_id = ui.id().with("painting-palette-spatial");
+            let mut spatial = ui.ctx().data(|d| d.get_temp::<bool>(view_id).unwrap_or(false));
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut spatial, false, "Grid");
+                ui.selectable_value(&mut spatial, true, "Spatial");
+            });
+            ui.ctx().data_mut(|d| d.insert_temp(view_id, spatial));
             ui.small("Shift-click selects a range. Ctrl/Cmd-click toggles a swatch.");
             let palette = if self.session.doc.color_mode == ColorMode::Indexed {
                 self.session.doc.editing_palette(self.session.layer, self.session.frame)
@@ -517,26 +524,35 @@ impl PixelCraft {
             let columns = ((ui.available_width() + spacing) / (side + spacing))
                 .floor()
                 .max(1.) as usize;
-            egui::ScrollArea::vertical()
-                .id_salt("document-palette-scroll")
+            let centers = (0..palette.len()).map(|slot| {
+                let [q, r] = self.session.doc.palette_cell(slot);
+                Vec2::new(26. * (f32::from(q) + f32::from(r) / 2.), 22.5 * f32::from(r))
+            }).collect::<Vec<_>>();
+            let min = centers.iter().copied().reduce(Vec2::min).unwrap_or(Vec2::ZERO);
+            let max = centers.iter().copied().reduce(Vec2::max).unwrap_or(Vec2::ZERO);
+            egui::ScrollArea::new([spatial, true])
+                .max_width(ui.available_width())
+                .id_salt(("document-palette-scroll", spatial))
                 .max_height(174.)
                 .show(ui, |ui| {
+                    let board = spatial.then(|| ui.allocate_exact_size(max - min + Vec2::splat(side + 4.), Sense::hover()).0);
                     egui::Grid::new("document-palette-grid")
                         .min_col_width(0.)
                         .show(ui, |ui| {
                             for (slot, &[r, g, b, a]) in palette.iter().enumerate() {
-                                let (rect, response) = ui.allocate_exact_size(
-                                    Vec2::splat(side),
-                                    Sense::click_and_drag(),
-                                );
+                                let (rect, response) = if let Some(board) = board {
+                                    let rect = Rect::from_min_size(board.min + centers[slot] - min + Vec2::splat(2.), Vec2::splat(side));
+                                    (rect, ui.interact(rect, ui.id().with(("spatial-swatch", slot)), Sense::click()))
+                                } else {
+                                    ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag())
+                                };
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| {
                                     d.insert_temp(egui::Id::new(("document-swatch", slot)), rect)
                                 });
-                                response.dnd_set_drag_payload(Swatch {
-                                    tab: self.active_tab,
-                                    slot,
-                                });
+                                if !spatial {
+                                    response.dnd_set_drag_payload(Swatch { tab: self.active_tab, slot });
+                                }
                                 let dragging =
                                     response
                                         .dnd_hover_payload::<Swatch>()
@@ -632,7 +648,7 @@ impl PixelCraft {
                                 );
                                 paint_focus(ui, &response, 3);
                                 response.on_hover_text(format!("{label}\nRight-click for secondary color. Shift+right-click for swatch actions."));
-                                if (slot + 1) % columns == 0 {
+                                if !spatial && (slot + 1) % columns == 0 {
                                     ui.end_row();
                                 }
                             }
@@ -651,6 +667,9 @@ impl PixelCraft {
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(10, 0))
             .show(ui, |ui| {
+                if ui.pc_button("Palette editor…").clicked() {
+                    self.open_palette_editor();
+                }
                 if !heading(ui, "Colors") {
                     return;
                 }
@@ -1275,6 +1294,181 @@ impl PixelCraft {
 #[cfg(test)]
 mod workflow_option_tests {
     use super::*;
+
+    #[test]
+    fn painting_spatial_palette_preserves_layout_and_duplicate_slot_picks() {
+        let ctx = egui::Context::default();
+        let mut editor = PixelCraft::with_context(&ctx, None);
+        editor.doc.palette = vec![[10, 20, 30, 255]; 3];
+        editor.doc.palette_layout = vec![Some([0, 0]), Some([3, 0]), Some([0, 2])];
+        let original = editor.doc.clone();
+        let draw = |editor: &mut PixelCraft, mut events: Vec<egui::Event>, modifiers| {
+            events.insert(0, egui::Event::ModifiersChanged(modifiers));
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(240., 360.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.document_palette(ui),
+            );
+            out.textures_delta.clear();
+            out
+        };
+        let _ = draw(&mut editor, vec![], egui::Modifiers::NONE);
+        let out = draw(&mut editor, vec![], egui::Modifiers::NONE);
+        let heading = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Document palette" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        for pressed in [true, false] {
+            let _ = draw(
+                &mut editor,
+                vec![
+                    egui::Event::PointerMoved(heading),
+                    egui::Event::PointerButton {
+                        pos: heading,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                egui::Modifiers::NONE,
+            );
+        }
+        let out = draw(&mut editor, vec![], egui::Modifiers::NONE);
+        let spatial = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Spatial" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("painting palette must expose its Spatial view");
+        let button = |pos, button, pressed, modifiers| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        };
+        let _ = draw(
+            &mut editor,
+            vec![
+                egui::Event::PointerMoved(spatial),
+                button(
+                    spatial,
+                    egui::PointerButton::Primary,
+                    true,
+                    egui::Modifiers::NONE,
+                ),
+            ],
+            egui::Modifiers::NONE,
+        );
+        let _ = draw(
+            &mut editor,
+            vec![button(
+                spatial,
+                egui::PointerButton::Primary,
+                false,
+                egui::Modifiers::NONE,
+            )],
+            egui::Modifiers::NONE,
+        );
+        let _ = draw(&mut editor, vec![], egui::Modifiers::NONE);
+        let rect = |slot| {
+            ctx.data(|d| {
+                d.get_temp::<Rect>(egui::Id::new(("document-swatch", slot)))
+                    .unwrap()
+            })
+        };
+        let a = rect(0).center();
+        let b = rect(1).center();
+        let c = rect(2).center();
+        assert!(b.x > a.x + 50. && (b.y - a.y).abs() < 1.);
+        assert!(
+            c.y > a.y + 30.,
+            "saved rows must appear in the painting picker"
+        );
+        for pressed in [true, false] {
+            let _ = draw(
+                &mut editor,
+                vec![
+                    egui::Event::PointerMoved(b),
+                    button(
+                        b,
+                        egui::PointerButton::Primary,
+                        pressed,
+                        egui::Modifiers::NONE,
+                    ),
+                ],
+                egui::Modifiers::NONE,
+            );
+        }
+        assert_eq!(
+            editor.palette_index, 1,
+            "duplicate colors retain authored slot identity"
+        );
+        for pressed in [true, false] {
+            let _ = draw(
+                &mut editor,
+                vec![
+                    egui::Event::PointerMoved(a),
+                    button(
+                        a,
+                        egui::PointerButton::Primary,
+                        pressed,
+                        egui::Modifiers::CTRL,
+                    ),
+                ],
+                egui::Modifiers::CTRL,
+            );
+        }
+        assert_eq!(editor.picked_swatches(), &[0]);
+        for pressed in [true, false] {
+            let _ = draw(
+                &mut editor,
+                vec![
+                    egui::Event::PointerMoved(b),
+                    button(
+                        b,
+                        egui::PointerButton::Primary,
+                        pressed,
+                        egui::Modifiers::CTRL,
+                    ),
+                ],
+                egui::Modifiers::CTRL,
+            );
+        }
+        assert!(editor.picked_swatches().contains(&0) && editor.picked_swatches().contains(&1));
+        for pressed in [true, false] {
+            let _ = draw(
+                &mut editor,
+                vec![
+                    egui::Event::PointerMoved(b),
+                    button(
+                        b,
+                        egui::PointerButton::Secondary,
+                        pressed,
+                        egui::Modifiers::NONE,
+                    ),
+                ],
+                egui::Modifiers::NONE,
+            );
+        }
+        assert_eq!(editor.secondary_palette_index, Some(1));
+        assert_eq!(
+            editor.doc, original,
+            "viewing and picking must not change the saved layout"
+        );
+    }
 
     #[test]
     fn complementary_hue_preserves_alpha() {

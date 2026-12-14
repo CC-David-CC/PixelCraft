@@ -74,7 +74,7 @@
   <tr>
     <td width="33%" valign="top">
       <h3>Draw pixel by pixel</h3>
-      Pencil, fill, shapes, selections and five brush shapes. Work in RGB, grayscale or indexed color, with editable palettes and undo.
+      Pencil, fill, shapes, selections and five brush shapes. Work in RGB, grayscale or indexed color, with editable palettes and undo. Batch-adjust colors and organize related shades on a <a href="docs/palette-workflows.md">spatial palette board</a>.
     </td>
     <td width="33%" valign="top">
       <h3>Bring sprites to life</h3>

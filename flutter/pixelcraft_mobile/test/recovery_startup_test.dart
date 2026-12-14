@@ -7,6 +7,8 @@ import 'package:pixelcraft_mobile/bridge/native_editor.dart';
 import 'package:pixelcraft_mobile/editor_controller.dart';
 import 'package:pixelcraft_mobile/storage/recovery_store.dart';
 
+import 'support/editor_wait.dart';
+
 class StartupNative extends NativeEditor {
   @override
   Future<void> start({String library = ''}) async {}
@@ -66,11 +68,7 @@ void main() {
         recoveryStore: store,
       );
       unawaited(editor.initialize());
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
+      await waitForEditor(tester, () => store.reading.isCompleted);
       expect(store.reading.isCompleted, isTrue);
       expect(editor.ready, isTrue);
       expect(editor.busy, isTrue);
@@ -81,11 +79,7 @@ void main() {
       await paused;
       expect(store.clears, 0);
       store.pending.complete(Uint8List.fromList([1, 2, 3]));
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
+      await waitForEditor(tester, () => editor.recoveryPending);
       expect(editor.recoveryPending, isTrue);
       expect(editor.busy, isTrue);
       final resolved = editor.resolveRecovery(restore: false);

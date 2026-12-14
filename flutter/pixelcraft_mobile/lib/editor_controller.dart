@@ -12,6 +12,8 @@ import 'bridge/native_editor.dart';
 import 'storage/recovery_store.dart';
 import 'animation/playback_clock.dart';
 
+enum _Publication { edit, preview, metadata }
+
 class EditorController extends ChangeNotifier {
   final NativeEditor native;
   final RecoveryStore recovery;
@@ -235,6 +237,7 @@ class EditorController extends ChangeNotifier {
     Future<Map<String, dynamic>> Function() action, {
     bool Function()? accept,
     bool quiet = false,
+    _Publication publication = _Publication.edit,
   }) {
     final complete = Completer<Map<String, dynamic>?>();
     _pendingActions++;
@@ -251,7 +254,13 @@ class EditorController extends ChangeNotifier {
               complete.complete(null);
               return;
             }
-            await _apply(result, accept: accept);
+            final nextState = Map<String, dynamic>.from(result['state'] as Map);
+            if (publication == _Publication.metadata &&
+                _sameTarget(nextState)) {
+              state = nextState;
+            } else {
+              await _apply(result, accept: accept);
+            }
             error = null;
             if (!quiet) _notify();
             complete.complete(result);
@@ -263,7 +272,12 @@ class EditorController extends ChangeNotifier {
             final message = e.toString().replaceFirst('Bad state: ', '');
             try {
               final restored = await native.send('request', op: 2);
-              if (!_disposed) await _apply(restored);
+              final restoredState = restored['state'] as Map;
+              if (!_disposed &&
+                  (publication == _Publication.edit ||
+                      !_sameTarget(restoredState))) {
+                await _apply(restored);
+              }
             } catch (_) {
               /* preserve the last visible frame */
             }
@@ -282,6 +296,15 @@ class EditorController extends ChangeNotifier {
         });
     return complete.future;
   }
+
+  bool _sameTarget(Map target) => [
+    'session',
+    'revision',
+    'frame',
+    'layer',
+    'width',
+    'height',
+  ].every((key) => target[key] == state[key]);
 
   Future<void> _apply(
     Map<String, dynamic> result, {
@@ -603,6 +626,78 @@ class EditorController extends ChangeNotifier {
     _notify();
   }
 
+  Future<Map<String, dynamic>?> previewPalette(
+    List<Map<String, dynamic>> commands, {
+    required int revision,
+    required bool Function() accept,
+  }) async {
+    if (!ready || drawing || playing || state['revision'] != revision) {
+      return null;
+    }
+    final result = await _enqueue(
+      () => native.send(
+        'request',
+        op: 32,
+        input: Uint8List.fromList(
+          utf8.encode(jsonEncode({'revision': revision, 'commands': commands})),
+        ),
+      ),
+      accept: () => accept() && state['revision'] == revision,
+      quiet: true,
+      publication: _Publication.preview,
+    );
+    return result?['palettePreview'] as Map<String, dynamic>?;
+  }
+
+  Future<bool> applyPalette(
+    List<Map<String, dynamic>> commands,
+    int revision,
+  ) async {
+    if (busy || drawing || !ready || state['revision'] != revision) {
+      return false;
+    }
+    final beforeColor = color;
+    final beforePalette = state['palette'] as List? ?? [];
+    int? tracked;
+    for (var i = 0; i < beforePalette.length; i++) {
+      final p = List<int>.from(beforePalette[i] as List);
+      if (((p[3] << 24) | (p[0] << 16) | (p[1] << 8) | p[2]) == beforeColor) {
+        tracked = i;
+        break;
+      }
+    }
+    final result = await _enqueue(
+      () => native.send(
+        'request',
+        op: 17,
+        input: Uint8List.fromList(
+          utf8.encode(jsonEncode({'revision': revision, 'commands': commands})),
+        ),
+      ),
+    );
+    if (result != null) {
+      final mapping = result['paletteSlotMap'] as List?;
+      if (tracked != null && mapping != null && tracked < mapping.length) {
+        tracked = mapping[tracked] as int;
+      }
+      final palette = state['palette'] as List? ?? [];
+      if (color == beforeColor && tracked != null && tracked < palette.length) {
+        final p = List<int>.from(palette[tracked] as List);
+        color = (p[3] << 24) | (p[0] << 16) | (p[1] << 8) | p[2];
+      }
+      _scheduleRecovery();
+      status = 'Palette updated';
+      _notify();
+    }
+    return result != null;
+  }
+
+  Future<void> restorePalettePreview() async {
+    if (ready && !drawing && !playing) {
+      await _enqueue(() => native.send('request', op: 2), quiet: true);
+    }
+  }
+
   Future<void> addNamedColor(String name, int value) async {
     await edits([
       {
@@ -724,7 +819,10 @@ class EditorController extends ChangeNotifier {
     status = 'Saving…';
     _notify();
     try {
-      final result = await _enqueue(() => native.send('request', op: 5));
+      final result = await _enqueue(
+        () => native.send('request', op: 5),
+        publication: _Publication.metadata,
+      );
       if (result == null) return;
       final bytes = (result['project'] as TransferableTypedData)
           .materialize()
@@ -746,6 +844,7 @@ class EditorController extends ChangeNotifier {
       }
       final ack = await _enqueue(
         () => native.send('request', op: 12, a: revision),
+        publication: _Publication.metadata,
       );
       if (ack != null) {
         status = copy ? 'Copy saved' : 'Saved on this tablet';
@@ -1030,6 +1129,7 @@ class EditorController extends ChangeNotifier {
     try {
       final result = await _enqueue(
         () => native.send('request', op: 24, a: format),
+        publication: _Publication.metadata,
       );
       if (result == null) return;
       var bytes = (result['project'] as TransferableTypedData)
@@ -1121,7 +1221,10 @@ class EditorController extends ChangeNotifier {
       if (identity == _lastRecoveryIdentity) return;
       try {
         if (dirty) {
-          final result = await _enqueue(() => native.send('request', op: 15));
+          final result = await _enqueue(
+            () => native.send('request', op: 15),
+            publication: _Publication.metadata,
+          );
           if (result == null ||
               generation != documentGeneration ||
               _disposed ||
@@ -1213,6 +1316,7 @@ class EditorController extends ChangeNotifier {
     }
     final info = await _enqueue(
       () => native.send('request', op: 22, a: tag ?? 0, b: tag == null ? 0 : 1),
+      publication: _Publication.metadata,
     );
     if (info == null ||
         _disposed ||
