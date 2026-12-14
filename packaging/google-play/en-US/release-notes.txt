@@ -1,9 +1,8 @@
-PixelCraft comes to Android phones and tablets.
+New palette editor for phones and tablets:
+- Select several colors and adjust RGB or HSL together.
+- Organize colors on a spatial board.
+- Swap colors while preserving artwork, or deliberately recolor it.
+- Preview edits before applying them, with Undo support.
+- Keep palette drafts when rotating the screen.
 
-- Draw with pixel tools, named colors and selections.
-- Organize layers and animate with frames, tags and onion skin.
-- Save editable projects and export images, GIFs and sprite sheets.
-- Focus on your artwork in Zen drawing mode.
-- Use touch or a supported stylus, with optional pressure-sensitive brush size.
-
-This early Android version supports up to 256 x 256 pixels, 32 layers and 64 frames.
+Includes preview, recovery and sparse artwork fixes.

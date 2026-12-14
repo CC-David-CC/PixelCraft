@@ -53,10 +53,10 @@ Tagged desktop releases call this workflow and publish its downloads alongside
 Linux, Windows and macOS packages. The separate Android PR test workflow still
 produces debug APKs without signing secrets.
 
-Expected downloads for v0.12.0:
+Expected downloads for v0.13.0:
 
-- `PixelCraft-v0.12.0-Android.apk`
-- `PixelCraft-v0.12.0-Android.aab`
+- `PixelCraft-v0.13.0-Android.apk`
+- `PixelCraft-v0.13.0-Android.aab`
 - Their `.sha256` files and public certificate fingerprint.
 
 Bump the mobile `version` and increment its `+versionCode` for every new release.
