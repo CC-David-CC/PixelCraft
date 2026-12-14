@@ -11,7 +11,7 @@ default-members = [".", "crates/pixelcraft-core", "crates/pixelcraft-automation"
 resolver = "3"
 
 [workspace.package]
-version = "0.13.0"
+version = "0.13.1"
 
 [dependencies]
 pixelcraft-core = { path = "crates/pixelcraft-core" }
